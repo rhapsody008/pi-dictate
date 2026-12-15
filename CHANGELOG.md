@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0] - 2026-12-15
+
+- Partial failures: the pieces that were transcribed are inserted with a `[…untranscribed m:ss-m:ss…]` marker where a piece failed, and only the failed spans are kept on disk.
+- `/dictate retry`, and the new retry shortcut (`ctrl+shift+r`), transcribe only those spans and fill the marker in the editor.
+- `retryShortcut` config (`PI_DICTATE_RETRY_SHORTCUT`) for the retry shortcut.
+- `fallback: apple` (default on macOS): on-device Apple speech recognition when the endpoint is down, with a 3 s start probe.
+- `npm run check:apple`: microphone-free check of the on-device recogniser.
+
 ## [0.2.0] - 2026-12-15
 
 - `replacements` config: case-insensitive whole-word and whole-phrase fixes for misheard words, applied to every transcribed piece.

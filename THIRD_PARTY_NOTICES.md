@@ -1,4 +1,4 @@
-Parts of src/piecewise.ts, src/stt.ts and src/mic.ts are adapted from pi-speech 0.1.0 (https://github.com/jkeskikangas/pi-mobile/tree/main/packages/pi-speech).
+Parts of src/piecewise.ts, src/stt.ts, src/mic.ts, src/apple.ts and src/apple-stt.swift are adapted from pi-speech 0.1.0 (https://github.com/jkeskikangas/pi-mobile/tree/main/packages/pi-speech).
 
 ```
 MIT License

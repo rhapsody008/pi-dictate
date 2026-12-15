@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.0] - 2026-12-15
+
+- `replacements` config: case-insensitive whole-word and whole-phrase fixes for misheard words, applied to every transcribed piece.
+- The default shortcut is now `ctrl+shift+m`, and `shortcut` accepts a string or an array (`PI_DICTATE_SHORTCUT` is comma separated).
+- The transcript is inserted at the cursor; it falls back to appending when pi has no `pasteToEditor`.
+- `/dictate` subcommands refuse to run outside the interactive terminal.
+- ext-check now covers cancel, status, auto-stop, the non-TUI guard and shutdown while recording.
+
 ## [0.1.0] - 2026-12-15
 
 - Push-to-talk dictation in pi: hold `alt+m` to record, release to transcribe and insert into the editor.

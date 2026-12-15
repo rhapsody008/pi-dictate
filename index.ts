@@ -261,6 +261,10 @@ export default function (pi: ExtensionAPI): void {
         .filter((s) => s.startsWith(prefix.trim()))
         .map((s) => ({ value: s, label: s })),
     handler: async (args: string, ctx) => {
+      if (ctx.mode !== "tui") {
+        ctx.ui.notify("pi-dictate needs the interactive terminal", "warning");
+        return;
+      }
       const arg = args.trim();
       if (arg === "") await toggle(ctx);
       else if (arg === "cancel") cancel(ctx);

@@ -3,7 +3,8 @@
 // endpoint is a local stub that can be switched to fail.
 
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, writeFile } from "node:fs/promises";
+import { writeFileSync } from "node:fs";
+import { mkdtemp, readdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -11,6 +12,9 @@ import { join } from "node:path";
 import { makeSample } from "./sample.ts";
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** The API key used by the check: it must never be printed by the extension. */
+const KEY_VALUE = "sk-check-3f9a7c21";
 
 async function wavsIn(dir: string): Promise<string[]> {
   try {
@@ -26,9 +30,11 @@ async function main(): Promise<void> {
   const tmp = await mkdtemp(join(tmpdir(), "pi-dictate-ext-"));
   let fail = false;
   let n = 0;
+  let hits = 0;
   const server = createServer((req, res) => {
     req.resume();
     req.on("end", () => {
+      hits++;
       if (fail) {
         res.writeHead(500, { "content-type": "application/json" });
         res.end(JSON.stringify({ error: { message: "boom" } }));
@@ -41,18 +47,22 @@ async function main(): Promise<void> {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
   const port = (server.address() as AddressInfo).port;
 
-  // (b) configuration through the environment, before the extension is imported.
+  // (b) configuration through the environment, before the extension is imported. The extension reads the
+  // config file again on every start, so a scenario can rewrite it.
   const configFile = join(tmp, "config.json");
-  await writeFile(
-    configFile,
-    JSON.stringify({ shortcut: ["ctrl+shift+m", "alt+m"], replacements: { commander: "Kommander", "cube ctl": "kubectl" } }),
-  );
+  const baseConfig = {
+    shortcut: ["ctrl+shift+m", "alt+m"],
+    replacements: { commander: "Kommander", "cube ctl": "kubectl" },
+  };
+  const writeConfig = (extra: Record<string, unknown> = {}) =>
+    writeFileSync(configFile, JSON.stringify({ ...baseConfig, ...extra }));
+  writeConfig();
   process.env.PI_DICTATE_CONFIG = configFile;
   process.env.PI_DICTATE_HOME = tmp;
   process.env.PI_DICTATE_BASE_URL = `http://127.0.0.1:${port}/v1`;
   process.env.PI_DICTATE_MODEL = "stub";
   process.env.PI_DICTATE_API_KEY_ENV = "PI_DICTATE_CHECK_KEY";
-  process.env.PI_DICTATE_CHECK_KEY = "x";
+  process.env.PI_DICTATE_CHECK_KEY = KEY_VALUE;
   process.env.PI_DICTATE_MIC = "file:" + sample;
   delete process.env.PI_DICTATE_SHORTCUT;
 
@@ -145,8 +155,88 @@ async function main(): Promise<void> {
   assert.ok(editor.endsWith(" after"), `the retried transcript still sits before ' after': ${JSON.stringify(editor)}`);
   assert.equal((await wavsIn(dir)).length, 0, "no .wav is left after retry");
 
-  // (h) shutdown is clean.
-  await handlers.get("session_shutdown")();
+  // (h) cancel: a recording in progress is discarded, nothing is sent and no .wav is kept.
+  await toggle();
+  await sleep(2000);
+  const editorBeforeCancel = editor;
+  const hitsBeforeCancel = hits;
+  await dictate("cancel");
+  assert.equal(editor, editorBeforeCancel, "the editor is unchanged after cancel");
+  assert.equal((await wavsIn(dir)).length, 0, "no .wav is left after cancel");
+  assert.equal(hits, hitsBeforeCancel, "cancel sends nothing to the endpoint");
+  assert.ok(
+    notes.some((nt) => nt.m.includes("recording discarded")),
+    "cancel says the recording was discarded",
+  );
+  assert.equal(statuses[statuses.length - 1], undefined, "the REC status is cleared by cancel");
+
+  // (i) status: the newest note names the endpoint, the key env var, the shortcuts and the replacements.
+  await dictate("status");
+  const st = notes[notes.length - 1].m;
+  for (const want of ["baseUrl=", "PI_DICTATE_CHECK_KEY (set)", "shortcut=ctrl+shift+m,alt+m", "replacements=2"]) {
+    assert.ok(st.includes(want), `status mentions ${want}: ${JSON.stringify(st)}`);
+  }
+
+  // (j) maxMinutes auto-stop: the recording stops and is transcribed without a stop call.
+  writeConfig({ maxMinutes: 0.05 });
+  const editorBeforeAuto = editor;
+  await toggle();
+  let autoStopMs = 0;
+  while (editor === editorBeforeAuto && autoStopMs < 10_000) {
+    await sleep(250);
+    autoStopMs += 250;
+  }
+  assert.ok(editor.length > editorBeforeAuto.length, `auto-stop transcribed the piece: ${JSON.stringify(editor)}`);
+  assert.equal((await wavsIn(dir)).length, 0, "no .wav is left after auto-stop");
+  writeConfig();
+
+  // (k) the non-TUI guard: every /dictate subcommand and the shortcut refuse to run outside the terminal.
+  const rpc = { ...ctx, mode: "rpc" };
+  for (const arg of ["", "cancel", "retry", "status"]) {
+    const beforeNotes = notes.length;
+    const beforeEditor = editor;
+    const beforeHits = hits;
+    const beforeStatuses = statuses.length;
+    await commands.get("dictate").handler(arg, rpc);
+    const added = notes.slice(beforeNotes);
+    const label = `/${arg || "(no argument)"}`;
+    assert.equal(added.length, 1, `${label} adds exactly one note outside the TUI`);
+    assert.equal(added[0].t, "warning", `${label} warns outside the TUI`);
+    assert.ok(added[0].m.includes("interactive terminal"), `${label} names the interactive terminal`);
+    assert.equal(editor, beforeEditor, `${label} leaves the editor alone outside the TUI`);
+    assert.equal(hits, beforeHits, `${label} sends nothing outside the TUI`);
+    assert.equal(statuses.length, beforeStatuses, `${label} shows no status outside the TUI`);
+  }
+  {
+    const beforeNotes = notes.length;
+    const beforeEditor = editor;
+    const beforeHits = hits;
+    const beforeStatuses = statuses.length;
+    await shortcuts.get("ctrl+shift+m").handler(rpc);
+    const added = notes.slice(beforeNotes);
+    assert.equal(added.length, 1, "the shortcut adds exactly one note outside the TUI");
+    assert.equal(added[0].t, "warning", "the shortcut warns outside the TUI");
+    assert.ok(added[0].m.includes("interactive terminal"), "the shortcut names the interactive terminal");
+    assert.equal(editor, beforeEditor, "the shortcut leaves the editor alone outside the TUI");
+    assert.equal(hits, beforeHits, "the shortcut sends nothing outside the TUI");
+    assert.equal(statuses.length, beforeStatuses, "the shortcut shows no status outside the TUI");
+  }
+
+  // (l) shutdown while recording: the audio is kept, nothing is sent.
+  const editorBeforeShutdown = editor;
+  const hitsBeforeShutdown = hits;
+  await toggle();
+  await sleep(2500);
+  await handlers.get("session_shutdown")({ type: "session_shutdown", reason: "quit" }, ctx);
+  assert.equal((await wavsIn(dir)).length, 1, "exactly one .wav is kept when shutting down mid-recording");
+  assert.equal(editor, editorBeforeShutdown, "the editor is unchanged by shutdown");
+  assert.equal(hits, hitsBeforeShutdown, "shutdown sends nothing to the endpoint");
+
+  // (m) the API key value is never printed, and the server closes.
+  assert.ok(
+    notes.every((nt) => !nt.m.includes(KEY_VALUE)),
+    "the API key value is never printed",
+  );
   server.close();
   server.closeAllConnections?.();
   console.log("EXT-CHECK OK");

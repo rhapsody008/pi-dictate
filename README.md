@@ -2,8 +2,8 @@
 
 Push-to-talk dictation for [pi](https://github.com/earendil-works/pi-coding-agent). Press a key, speak, press it
 again: the audio is cut at pauses, sent to any OpenAI-compatible speech-to-text endpoint, and the transcript is
-appended to the editor. Nothing is sent to the agent — the text only lands in the editor for you to edit and
-submit yourself.
+inserted at the cursor in the editor. Nothing is sent to the agent — the text only lands in the editor for you to
+edit and submit yourself.
 
 ## Requirements
 
@@ -18,7 +18,7 @@ submit yourself.
 
 ```sh
 pi install /path/to/pi-dictate                                  # from a local checkout
-pi install git:github.com/rhapsody008/pi-dictate@v0.1.0         # from GitHub, pinned to a tag
+pi install git:github.com/rhapsody008/pi-dictate@v0.2.0         # from GitHub, pinned to a tag
 pi -e /path/to/pi-dictate/index.ts                              # try it once, without installing
 ```
 
@@ -46,7 +46,8 @@ by `apiKeyEnv`.
 | `apiKeyEnv` | `PI_DICTATE_API_KEY_ENV` | `PI_DICTATE_API_KEY` | name of the env var holding the API key (set to `""` for no auth) |
 | `language` | `PI_DICTATE_LANGUAGE` | `""` | language hint sent as `language`; empty means let the server decide |
 | `vocabulary` | `PI_DICTATE_VOCAB` (comma separated) | `[]` | names to hint through the `prompt` field; dropped if the endpoint rejects it |
-| `shortcut` | `PI_DICTATE_SHORTCUT` | `alt+m` | pi shortcut that starts or stops recording |
+| `shortcut` | `PI_DICTATE_SHORTCUT` (comma separated) | `ctrl+shift+m` | one shortcut, or an array of shortcuts, that starts or stops recording; an empty array disables the shortcut |
+| `replacements` | — | `[]` | fixes for misheard words and phrases, applied to every transcribed piece (see below) |
 | `pieceMinSec` | — | `50` | pieces are cut at the first pause after this much audio |
 | `pieceMaxSec` | — | `75` | longest piece; with no pause it is cut at the quietest moment near this length |
 | `timeoutSec` | — | `120` | per-request timeout |
@@ -63,21 +64,52 @@ Environment only:
 
 ## Usage
 
-- `alt+m` starts recording, `alt+m` again stops it and transcribes.
-- `/dictate` does the same (no argument toggles recording).
+- `ctrl+shift+m` starts recording, `ctrl+shift+m` again stops it and transcribes.
+- `/dictate` does the same (no argument toggles recording). `/dictate` is only recognised at the start of the
+  input, so use the shortcut mid-sentence.
 - `/dictate cancel` discards the recording in progress.
 - `/dictate retry` transcribes the newest kept recording.
 - `/dictate status` shows the endpoint, model, language, key env var (name and whether it is set — never the
-  value), shortcut, vocabulary size, ffmpeg path and how many recordings are kept.
+  value), shortcuts, replacements count, vocabulary size, ffmpeg path and how many recordings are kept.
+- `/dictate` only works in the interactive terminal; outside it every subcommand refuses with a warning.
 
 While recording, a `● REC m:ss` status and a widget with the text transcribed so far are shown. The transcript
-is appended to whatever is in the editor; it is never sent.
+is inserted at the cursor in the editor (it falls back to appending when pi has no `pasteToEditor`); it is never
+sent.
+
+### Fixing misheard words
+
+Names and commands are the usual casualties of speech recognition. `replacements` maps what the model heard to
+what you meant:
+
+```json
+{
+  "replacements": {
+    "commander": "Kommander",
+    "cubectyl": "kubectl",
+    "cube ctl": "kubectl",
+    "cube cuttle": "kubectl"
+  }
+}
+```
+
+- Matching is case-insensitive, on whole words or whole phrases only (`commander` does not touch `commanders`).
+- Punctuation around the match is kept.
+- The longest phrase wins, so `cube ctl` is tried before `cube`.
+- A list of `{ "from": "...", "to": "..." }` objects is accepted instead of an object.
+- Replacements are applied to every transcribed piece, before the text reaches the editor.
+
+`vocabulary` is still sent as the `prompt` field, and is dropped when the endpoint rejects it — but some models
+ignore the prompt, which is why `replacements` exists.
 
 ### The shortcut on macOS
 
-`alt+m` needs a terminal that sends Option as Meta (iTerm2: Profiles > Keys > Left Option key > Esc+, or a
-terminal with the Kitty keyboard protocol). Otherwise macOS types `µ` instead of triggering the shortcut. In
-that case change `shortcut` in the config (for example `"ctrl+alt+m"`) or use `/dictate`.
+`ctrl+shift+m` needs a terminal that sends it with the Kitty keyboard protocol: Ghostty, kitty, WezTerm, or
+iTerm2 with CSI u enabled. In terminals without it — macOS Terminal.app, for example — the key arrives as a
+plain Enter, so set `shortcut` to something else (or use `/dictate`).
+
+Ghostty note: unless the Ghostty config sets `macos-option-as-alt = true`, `alt+m` types `µ` instead of
+triggering the shortcut. `alt+m` is not the default any more.
 
 ## How it works
 
@@ -104,7 +136,7 @@ never logged, shown or written anywhere. Text is only ever put into the editor; 
 ## Development
 
 ```sh
-npm test                                            # unit tests (piecewise cutting, STT client, config)
+npm test                                            # unit tests (piecewise cutting, STT client, config, replacements, insert)
 npm run smoke                                       # end-to-end, microphone-free, stub endpoint
 npm run smoke -- --live                             # end-to-end against the configured endpoint
 npm run check:ext                                   # the pi extension through a fake pi and a stub STT server

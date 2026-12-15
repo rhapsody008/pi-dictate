@@ -79,10 +79,11 @@ async function main(): Promise<void> {
   assert.ok(commands.has("dictate"), "the /dictate command is registered");
   assert.ok(handlers.has("session_shutdown"), "the session_shutdown handler is registered");
 
-  // (d) a fake ctx that only holds an editor string.
+  // (d) a fake ctx that only holds an editor string and a cursor.
   const notes: { m: string; t?: string }[] = [];
   const statuses: (string | undefined)[] = [];
-  let editor = "existing";
+  let editor = "before after";
+  let cursor = 7;
   const ctx: any = {
     mode: "tui",
     hasUI: true,
@@ -94,6 +95,11 @@ async function main(): Promise<void> {
       getEditorText: () => editor,
       setEditorText: (t: string) => {
         editor = t;
+        cursor = t.length;
+      },
+      pasteToEditor: (t: string) => {
+        editor = editor.slice(0, cursor) + t + editor.slice(cursor);
+        cursor += t.length;
       },
       theme: { fg: (_c: string, s: string) => s },
     },
@@ -102,7 +108,7 @@ async function main(): Promise<void> {
   const toggle = () => shortcuts.get("ctrl+shift+m").handler(ctx);
   const dictate = (args: string) => commands.get("dictate").handler(args, ctx);
 
-  // (e) success: record 4 s, stop, the transcript is appended to the existing editor text.
+  // (e) success: record 4 s, stop, the transcript is inserted at the cursor.
   await toggle();
   await sleep(4000);
   assert.ok(
@@ -110,7 +116,10 @@ async function main(): Promise<void> {
     "a REC status is shown while recording",
   );
   await dictate("");
-  assert.ok(editor.startsWith("existing "), `editor starts with 'existing ': ${JSON.stringify(editor)}`);
+  assert.ok(
+    /^before hello Kommander \d+ after$/.test(editor),
+    `transcript lands between 'before ' and ' after': ${JSON.stringify(editor)}`,
+  );
   assert.ok(editor.includes("hello"), `editor contains the transcript: ${JSON.stringify(editor)}`);
   assert.ok(editor.includes("Kommander"), `editor contains the replacement: ${JSON.stringify(editor)}`);
   assert.ok(!editor.includes("commander"), `editor does not contain the unreplaced word: ${JSON.stringify(editor)}`);
@@ -133,6 +142,7 @@ async function main(): Promise<void> {
   fail = false;
   await dictate("retry");
   assert.ok(editor.length > editorBefore.length, `the editor grew on retry: ${JSON.stringify(editor)}`);
+  assert.ok(editor.endsWith(" after"), `the retried transcript still sits before ' after': ${JSON.stringify(editor)}`);
   assert.equal((await wavsIn(dir)).length, 0, "no .wav is left after retry");
 
   // (h) shutdown is clean.

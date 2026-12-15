@@ -1,13 +1,14 @@
 // pi-dictate: push-to-talk dictation for pi. A shortcut (ctrl+shift+m by default) or /dictate starts and
 // stops the microphone; the audio is cut at pauses, sent to an OpenAI-compatible STT endpoint and the
-// transcript is appended to the editor. Nothing is ever sent to the agent: the text only goes into
-// the editor, for the user to edit and submit.
+// transcript is inserted at the cursor in the editor. Nothing is ever sent to the agent: the text only
+// goes into the editor, for the user to edit and submit.
 //
 // Adapted from pi-speech 0.1.0 (https://github.com/jkeskikangas/pi-mobile/tree/main/packages/pi-speech),
 // (c) Jarno Keskikangas, MIT. See THIRD_PARTY_NOTICES.md.
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { configPath, configProblems, loadConfig } from "./src/config.ts";
+import { insertDictation } from "./src/insert.ts";
 import { findFfmpeg, MIC_RATE, type Mic, micDevice, SILENT_PEAK, silenceAdvice, startMic } from "./src/mic.ts";
 import { peakOf, piecewiseLive, type PiecewiseLive, transcribeAll } from "./src/piecewise.ts";
 import { createTranscriber } from "./src/stt.ts";
@@ -51,11 +52,6 @@ export default function (pi: ExtensionAPI): void {
   const clearUi = (ctx: ExtensionContext): void => {
     ctx.ui.setStatus(KEY, undefined);
     ctx.ui.setWidget(KEY, undefined);
-  };
-
-  const insertText = (ctx: ExtensionContext, text: string): void => {
-    const cur = ctx.ui.getEditorText();
-    ctx.ui.setEditorText(cur.trim() ? cur.trimEnd() + " " + text : text);
   };
 
   /** Redraws the status line and the widget (the last 200 characters are everything transcribed so far). */
@@ -153,7 +149,7 @@ export default function (pi: ExtensionAPI): void {
         return;
       }
       if (text) {
-        insertText(ctx, text);
+        insertDictation(ctx.ui, text);
         removeRecording(path);
       } else {
         removeRecording(path);
@@ -221,7 +217,7 @@ export default function (pi: ExtensionAPI): void {
         })
       ).trim();
       if (text) {
-        insertText(ctx, text);
+        insertDictation(ctx.ui, text);
         removeRecording(path);
       } else {
         ctx.ui.notify("pi-dictate: No speech recognised", "warning");
@@ -259,7 +255,7 @@ export default function (pi: ExtensionAPI): void {
   }
 
   pi.registerCommand("dictate", {
-    description: "Voice dictation into the editor. No argument starts or stops; cancel | retry | status",
+    description: "Voice dictation into the editor, inserted at the cursor. No argument starts or stops; cancel | retry | status",
     getArgumentCompletions: (prefix: string) =>
       ["cancel", "retry", "status"]
         .filter((s) => s.startsWith(prefix.trim()))

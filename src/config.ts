@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { normalizeReplacements, type Replacement } from "./replace.ts";
 
 export interface Config {
   baseUrl: string;
@@ -11,7 +12,8 @@ export interface Config {
   apiKeyEnv: string;
   language: string;
   vocabulary: string[];
-  shortcut: string;
+  shortcuts: string[];
+  replacements: Replacement[];
   pieceMinSec: number;
   pieceMaxSec: number;
   timeoutSec: number;
@@ -24,7 +26,8 @@ export const DEFAULTS: Config = {
   apiKeyEnv: "PI_DICTATE_API_KEY",
   language: "",
   vocabulary: [],
-  shortcut: "alt+m",
+  shortcuts: ["ctrl+shift+m"],
+  replacements: [],
   pieceMinSec: 50,
   pieceMaxSec: 75,
   timeoutSec: 120,
@@ -39,9 +42,24 @@ export function stateDir(env: NodeJS.ProcessEnv = process.env): string {
   return env.PI_DICTATE_HOME || join(homedir(), ".pi", "agent", "pi-dictate");
 }
 
+/** Trimmed, lower-case keys; blanks and duplicates dropped. */
+function cleanKeys(list: unknown[]): string[] {
+  const out: string[] = [];
+  for (const x of list) {
+    const k = String(x).trim().toLowerCase();
+    if (k && !out.includes(k)) out.push(k);
+  }
+  return out;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const path = configPath(env);
-  const cfg: Config = { ...DEFAULTS, vocabulary: [...DEFAULTS.vocabulary] };
+  const cfg: Config = {
+    ...DEFAULTS,
+    vocabulary: [...DEFAULTS.vocabulary],
+    shortcuts: [...DEFAULTS.shortcuts],
+    replacements: [...DEFAULTS.replacements],
+  };
 
   let raw: string | undefined;
   try {
@@ -62,7 +80,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       if (typeof parsed.apiKeyEnv === "string") cfg.apiKeyEnv = parsed.apiKeyEnv;
       if (typeof parsed.language === "string") cfg.language = parsed.language;
       if (Array.isArray(parsed.vocabulary)) cfg.vocabulary = parsed.vocabulary.map((w: unknown) => String(w));
-      if (typeof parsed.shortcut === "string") cfg.shortcut = parsed.shortcut;
+      // The JSON key stays `shortcut`: a string is one key (never split on commas, so ctrl+, works).
+      if (typeof parsed.shortcut === "string") {
+        if (parsed.shortcut.trim()) cfg.shortcuts = cleanKeys([parsed.shortcut]);
+      } else if (Array.isArray(parsed.shortcut)) {
+        cfg.shortcuts = cleanKeys(parsed.shortcut);
+      }
+      if (parsed.replacements !== undefined) cfg.replacements = normalizeReplacements(parsed.replacements);
       if (typeof parsed.pieceMinSec === "number") cfg.pieceMinSec = parsed.pieceMinSec;
       if (typeof parsed.pieceMaxSec === "number") cfg.pieceMaxSec = parsed.pieceMaxSec;
       if (typeof parsed.timeoutSec === "number") cfg.timeoutSec = parsed.timeoutSec;
@@ -79,7 +103,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       .map((w) => w.trim())
       .filter((w) => w.length > 0);
   }
-  if (env.PI_DICTATE_SHORTCUT !== undefined) cfg.shortcut = env.PI_DICTATE_SHORTCUT;
+  if (env.PI_DICTATE_SHORTCUT !== undefined) {
+    const keys = cleanKeys(env.PI_DICTATE_SHORTCUT.split(","));
+    if (keys.length) cfg.shortcuts = keys;
+  }
 
   cfg.baseUrl = cfg.baseUrl.replace(/\/+$/, "");
   return cfg;

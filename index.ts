@@ -1,4 +1,4 @@
-// pi-dictate: push-to-talk dictation for pi. A shortcut (alt+m by default) or /dictate starts and
+// pi-dictate: push-to-talk dictation for pi. A shortcut (ctrl+shift+m by default) or /dictate starts and
 // stops the microphone; the audio is cut at pauses, sent to an OpenAI-compatible STT endpoint and the
 // transcript is appended to the editor. Nothing is ever sent to the agent: the text only goes into
 // the editor, for the user to edit and submit.
@@ -37,9 +37,9 @@ interface Recording {
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 export default function (pi: ExtensionAPI): void {
-  let shortcut = "alt+m";
+  let shortcuts: string[] = ["ctrl+shift+m"];
   try {
-    shortcut = loadConfig().shortcut || shortcut;
+    shortcuts = loadConfig().shortcuts;
   } catch {
     // a broken config must not stop the extension from loading; /dictate and start report it
   }
@@ -65,8 +65,9 @@ export default function (pi: ExtensionAPI): void {
     const clock = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
     ctx.ui.setStatus(KEY, ctx.ui.theme.fg("error", `● REC ${clock}`));
     const tail = rec.finals.join(" ");
+    const stopHint = shortcuts.length ? shortcuts[0] + " or /dictate" : "/dictate";
     ctx.ui.setWidget(KEY, [
-      ctx.ui.theme.fg("dim", `Recording - ${shortcut} or /dictate stops, /dictate cancel discards`),
+      ctx.ui.theme.fg("dim", `Recording - ${stopHint} stops, /dictate cancel discards`),
       ...(tail ? [tail.slice(-200)] : []),
     ]);
   }
@@ -243,17 +244,19 @@ export default function (pi: ExtensionAPI): void {
     ctx.ui.notify(
       `pi-dictate: baseUrl=${cfg.baseUrl || "(none)"} model=${cfg.model || "(none)"} language=${
         cfg.language || "(auto)"
-      } key=${cfg.apiKeyEnv || "(none)"} (${key}) shortcut=${shortcut} vocab=${cfg.vocabulary.length} ffmpeg=${
-        ff ?? "missing"
-      } kept=${countRecordings()}`,
+      } key=${cfg.apiKeyEnv || "(none)"} (${key}) shortcut=${shortcuts.join(",") || "(none)"} replacements=${
+        cfg.replacements.length
+      } vocab=${cfg.vocabulary.length} ffmpeg=${ff ?? "missing"} kept=${countRecordings()}`,
       "info",
     );
   }
 
-  pi.registerShortcut(shortcut as any, {
-    description: "Dictation: start or stop recording",
-    handler: (ctx) => toggle(ctx),
-  });
+  for (const s of shortcuts) {
+    pi.registerShortcut(s as any, {
+      description: "Dictation: start or stop recording",
+      handler: (ctx) => toggle(ctx),
+    });
+  }
 
   pi.registerCommand("dictate", {
     description: "Voice dictation into the editor. No argument starts or stops; cancel | retry | status",

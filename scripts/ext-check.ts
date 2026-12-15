@@ -3,7 +3,7 @@
 // endpoint is a local stub that can be switched to fail.
 
 import assert from "node:assert/strict";
-import { mkdtemp, readdir } from "node:fs/promises";
+import { mkdtemp, readdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -34,7 +34,7 @@ async function main(): Promise<void> {
         res.end(JSON.stringify({ error: { message: "boom" } }));
       } else {
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ text: `hello ${++n}` }));
+        res.end(JSON.stringify({ text: `hello commander ${++n}` }));
       }
     });
   });
@@ -42,14 +42,19 @@ async function main(): Promise<void> {
   const port = (server.address() as AddressInfo).port;
 
   // (b) configuration through the environment, before the extension is imported.
-  process.env.PI_DICTATE_CONFIG = tmp + "/none.json";
+  const configFile = join(tmp, "config.json");
+  await writeFile(
+    configFile,
+    JSON.stringify({ shortcut: ["ctrl+shift+m", "alt+m"], replacements: { commander: "Kommander", "cube ctl": "kubectl" } }),
+  );
+  process.env.PI_DICTATE_CONFIG = configFile;
   process.env.PI_DICTATE_HOME = tmp;
   process.env.PI_DICTATE_BASE_URL = `http://127.0.0.1:${port}/v1`;
   process.env.PI_DICTATE_MODEL = "stub";
   process.env.PI_DICTATE_API_KEY_ENV = "PI_DICTATE_CHECK_KEY";
   process.env.PI_DICTATE_CHECK_KEY = "x";
   process.env.PI_DICTATE_MIC = "file:" + sample;
-  process.env.PI_DICTATE_SHORTCUT = "alt+m";
+  delete process.env.PI_DICTATE_SHORTCUT;
 
   // (c) a fake pi that records what the extension registers and refuses to send anything.
   const shortcuts = new Map<string, any>();
@@ -69,6 +74,7 @@ async function main(): Promise<void> {
   const mod = await import("../index.ts");
   mod.default(pi);
 
+  assert.ok(shortcuts.has("ctrl+shift+m"), "the ctrl+shift+m shortcut is registered");
   assert.ok(shortcuts.has("alt+m"), "the alt+m shortcut is registered");
   assert.ok(commands.has("dictate"), "the /dictate command is registered");
   assert.ok(handlers.has("session_shutdown"), "the session_shutdown handler is registered");
@@ -93,7 +99,7 @@ async function main(): Promise<void> {
     },
   };
   const dir = join(tmp, "recordings");
-  const toggle = () => shortcuts.get("alt+m").handler(ctx);
+  const toggle = () => shortcuts.get("ctrl+shift+m").handler(ctx);
   const dictate = (args: string) => commands.get("dictate").handler(args, ctx);
 
   // (e) success: record 4 s, stop, the transcript is appended to the existing editor text.
@@ -106,6 +112,8 @@ async function main(): Promise<void> {
   await dictate("");
   assert.ok(editor.startsWith("existing "), `editor starts with 'existing ': ${JSON.stringify(editor)}`);
   assert.ok(editor.includes("hello"), `editor contains the transcript: ${JSON.stringify(editor)}`);
+  assert.ok(editor.includes("Kommander"), `editor contains the replacement: ${JSON.stringify(editor)}`);
+  assert.ok(!editor.includes("commander"), `editor does not contain the unreplaced word: ${JSON.stringify(editor)}`);
   assert.equal((await wavsIn(dir)).length, 0, "no .wav is left after a successful transcription");
 
   // (f) failure: the endpoint answers 500, the editor is untouched and one recording is kept.

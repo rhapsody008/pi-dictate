@@ -4,6 +4,7 @@
 // (c) Jarno Keskikangas, MIT. See THIRD_PARTY_NOTICES.md.
 
 import type { Config } from "./config.ts";
+import { applyReplacements } from "./replace.ts";
 
 /** Prefix of the vocabulary prompt; also what a recogniser may echo back on near-silent audio. */
 export const PROMPT_PREFIX = "Software development dictation. Names:";
@@ -66,7 +67,7 @@ export function createTranscriber(
     const text = String(body?.text ?? "").trim();
     // On near-silent audio the recogniser can return its prompt as the transcript; that is no speech.
     if (text.includes(PROMPT_PREFIX)) return "";
-    return text;
+    return applyReplacements(text, cfg.replacements ?? []);
   };
 }
 

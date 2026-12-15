@@ -32,7 +32,9 @@ pi -e /path/to/pi-dictate/index.ts                              # try it once, w
   "model": "cohere-transcribe-2",
   "apiKeyEnv": "NAI_STT_API_KEY",
   "language": "en",
-  "vocabulary": ["kubectl", "NKP", "NAI", "Nutanix", "Kommander"]
+  "vocabulary": ["kubectl", "NKP", "NAI", "Nutanix", "Kommander"],
+  "replacements": { "commander": "Kommander", "cubectyl": "kubectl" },
+  "shortcut": "ctrl+shift+m"
 }
 ```
 

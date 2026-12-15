@@ -19,6 +19,8 @@ export interface Config {
   pieceMaxSec: number;
   timeoutSec: number;
   maxMinutes: number;
+  /** On-device recognition to fall back on when the endpoint is down: Apple on macOS, nothing elsewhere. */
+  fallback: "none" | "apple";
 }
 
 export const DEFAULTS: Config = {
@@ -34,7 +36,12 @@ export const DEFAULTS: Config = {
   pieceMaxSec: 75,
   timeoutSec: 120,
   maxMinutes: 15,
+  fallback: process.platform === "darwin" ? "apple" : "none",
 };
+
+/** Anything but `apple` means no fallback. */
+const cleanFallback = (value: unknown): "none" | "apple" =>
+  String(value).trim().toLowerCase() === "apple" ? "apple" : "none";
 
 export function configPath(env: NodeJS.ProcessEnv = process.env): string {
   return env.PI_DICTATE_CONFIG || join(homedir(), ".pi", "agent", "pi-dictate.json");
@@ -54,7 +61,7 @@ function cleanKeys(list: unknown[]): string[] {
   return out;
 }
 
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+export function loadConfig(env: NodeJS.ProcessEnv = process.env, platform = process.platform): Config {
   const path = configPath(env);
   const cfg: Config = {
     ...DEFAULTS,
@@ -62,6 +69,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     shortcuts: [...DEFAULTS.shortcuts],
     retryShortcuts: [...DEFAULTS.retryShortcuts],
     replacements: [...DEFAULTS.replacements],
+    fallback: platform === "darwin" ? "apple" : "none",
   };
 
   let raw: string | undefined;
@@ -100,6 +108,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       if (typeof parsed.pieceMaxSec === "number") cfg.pieceMaxSec = parsed.pieceMaxSec;
       if (typeof parsed.timeoutSec === "number") cfg.timeoutSec = parsed.timeoutSec;
       if (typeof parsed.maxMinutes === "number") cfg.maxMinutes = parsed.maxMinutes;
+      if (parsed.fallback !== undefined) cfg.fallback = cleanFallback(parsed.fallback);
     }
   }
 
@@ -120,6 +129,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     const keys = cleanKeys(env.PI_DICTATE_RETRY_SHORTCUT.split(","));
     if (keys.length) cfg.retryShortcuts = keys;
   }
+
+  if (env.PI_DICTATE_FALLBACK !== undefined) cfg.fallback = cleanFallback(env.PI_DICTATE_FALLBACK);
 
   cfg.baseUrl = cfg.baseUrl.replace(/\/+$/, "");
   return cfg;

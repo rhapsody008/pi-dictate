@@ -7,7 +7,9 @@
 // (c) Jarno Keskikangas, MIT. See THIRD_PARTY_NOTICES.md.
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { configPath, configProblems, loadConfig } from "./src/config.ts";
+import { appleUnavailable, createAppleTranscriber, prewarmApple } from "./src/apple.ts";
+import { type Config, configPath, configProblems, loadConfig } from "./src/config.ts";
+import { probeEndpoint, type Transcriber, withFallback } from "./src/fallback.ts";
 import { insertDictation } from "./src/insert.ts";
 import { findFfmpeg, MIC_RATE, type Mic, micDevice, SILENT_PEAK, silenceAdvice, startMic } from "./src/mic.ts";
 import {
@@ -47,6 +49,9 @@ interface Recording {
 
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
+/** Said once per process: the on-device fallback is configured but this machine cannot run it. */
+let fallbackWarned = false;
+
 export default function (pi: ExtensionAPI): void {
   let shortcuts: string[] = ["ctrl+shift+m"];
   let retryKeys: string[] = ["ctrl+shift+r"];
@@ -81,6 +86,26 @@ export default function (pi: ExtensionAPI): void {
     ]);
   }
 
+  /** The transcriber for one transcription: the endpoint, or the endpoint with the on-device fallback. */
+  async function makeTranscriber(ctx: ExtensionContext, cfg: Config): Promise<Transcriber> {
+    const remote = createTranscriber(cfg, { onWarn: (m) => ctx.ui.notify(m, "warning") });
+    if (cfg.fallback !== "apple") return remote;
+    const unavailable = await appleUnavailable();
+    if (unavailable) {
+      if (!fallbackWarned) {
+        fallbackWarned = true;
+        ctx.ui.notify(`pi-dictate: the on-device fallback is off: ${unavailable}`, "warning");
+      }
+      return remote;
+    }
+    prewarmApple(cfg);
+    return withFallback(remote, createAppleTranscriber(cfg), {
+      down: probeEndpoint(cfg),
+      onFallback: (reason) =>
+        ctx.ui.notify(`pi-dictate: ${reason}; using on-device recognition for this dictation`, "warning"),
+    });
+  }
+
   async function start(ctx: ExtensionContext): Promise<void> {
     starting = true;
     try {
@@ -91,7 +116,7 @@ export default function (pi: ExtensionAPI): void {
         return;
       }
       pruneRecordings();
-      const transcribe = createTranscriber(cfg, { onWarn: (m) => ctx.ui.notify(m, "warning") });
+      const transcribe = await makeTranscriber(ctx, cfg);
       const live = piecewiseLive(transcribe, MIC_RATE, {
         minMs: cfg.pieceMinSec * 1000,
         maxMs: cfg.pieceMaxSec * 1000,
@@ -269,7 +294,7 @@ export default function (pi: ExtensionAPI): void {
     busy = true;
     ctx.ui.setStatus(KEY, ctx.ui.theme.fg("dim", "transcribing..."));
     try {
-      const transcribe = createTranscriber(cfg, { onWarn: (m) => ctx.ui.notify(m, "warning") });
+      const transcribe = await makeTranscriber(ctx, cfg);
       for (const k of kept) {
         const res = await transcribeAll(readRecordingPcm(k.path), MIC_RATE, transcribe, {
           minMs: cfg.pieceMinSec * 1000,
@@ -293,6 +318,7 @@ export default function (pi: ExtensionAPI): void {
     const cfg = loadConfig();
     const key = cfg.apiKeyEnv ? (process.env[cfg.apiKeyEnv] ? "set" : "not set") : "none";
     const ff = await findFfmpeg();
+    const fallbackOff = cfg.fallback === "apple" ? await appleUnavailable() : undefined;
     ctx.ui.notify(
       `pi-dictate: baseUrl=${cfg.baseUrl || "(none)"} model=${cfg.model || "(none)"} language=${
         cfg.language || "(auto)"
@@ -300,7 +326,9 @@ export default function (pi: ExtensionAPI): void {
         retryKeys.join(",") || "(none)"
       } replacements=${
         cfg.replacements.length
-      } vocab=${cfg.vocabulary.length} ffmpeg=${ff ?? "missing"} kept=${countRecordings()}`,
+      } vocab=${cfg.vocabulary.length} fallback=${cfg.fallback}${
+        fallbackOff ? ` (${fallbackOff})` : ""
+      } ffmpeg=${ff ?? "missing"} kept=${countRecordings()}`,
       "info",
     );
   }

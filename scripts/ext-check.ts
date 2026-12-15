@@ -9,6 +9,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { appleUnavailable } from "../src/apple.ts";
 import { makeSample } from "./sample.ts";
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -70,6 +71,8 @@ async function main(): Promise<void> {
   process.env.PI_DICTATE_CHECK_KEY = KEY_VALUE;
   process.env.PI_DICTATE_MIC = "file:" + sample;
   delete process.env.PI_DICTATE_SHORTCUT;
+  // No on-device fallback in the scenarios that are about the endpoint itself.
+  process.env.PI_DICTATE_FALLBACK = "none";
 
   // (c) a fake pi that records what the extension registers and refuses to send anything.
   const shortcuts = new Map<string, any>();
@@ -193,6 +196,32 @@ async function main(): Promise<void> {
   assert.ok(editor.endsWith(" after"), `the retry still ends before ' after': ${JSON.stringify(editor)}`);
   assert.equal((await wavsIn(dir)).length, 0, "no .wav is left after the retry");
   writeConfig();
+
+  // (g3) endpoint down: with the on-device fallback on, the dictation is transcribed by Apple's
+  // recogniser instead, nothing is kept and a warning says so.
+  const appleOff = await appleUnavailable();
+  if (appleOff) {
+    console.log(`EXT-CHECK: the endpoint-down fallback scenario is skipped: ${appleOff}`);
+  } else {
+    editor = "before after";
+    cursor = 7;
+    fail = true;
+    process.env.PI_DICTATE_FALLBACK = "apple";
+    await toggle();
+    await sleep(5000);
+    await dictate("");
+    const between = editor.slice("before ".length, editor.length - " after".length);
+    assert.ok(editor.startsWith("before ") && editor.endsWith(" after"), `the on-device text sits between 'before ' and ' after': ${JSON.stringify(editor)}`);
+    assert.match(between, /(test|dictat|sentence)/i, `the editor holds the on-device transcript: ${JSON.stringify(editor)}`);
+    assert.equal((await wavsIn(dir)).length, 0, "no .wav is kept when the on-device fallback transcribed");
+    assert.ok(
+      notes.some((nt) => nt.t === "warning" && nt.m.includes("on-device")),
+      "a warning note says the on-device recogniser was used",
+    );
+    fail = false;
+    process.env.PI_DICTATE_FALLBACK = "none";
+    writeConfig();
+  }
 
   // (h) cancel: a recording in progress is discarded, nothing is sent and no .wav is kept.
   await toggle();

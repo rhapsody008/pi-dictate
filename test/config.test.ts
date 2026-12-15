@@ -19,6 +19,12 @@ test("no config file: default shortcut and no replacements", () => {
   assert.deepEqual(cfg.replacements, []);
 });
 
+test("fallback defaults to apple on macOS and none elsewhere", () => {
+  const env = { PI_DICTATE_CONFIG: join(dir, "missing.json") };
+  assert.equal(loadConfig(env, "darwin").fallback, "apple");
+  assert.equal(loadConfig(env, "linux").fallback, "none");
+});
+
 test("a string shortcut is one key", () => {
   const cfg = loadConfig({ PI_DICTATE_CONFIG: withConfig("one.json", { shortcut: "alt+m" }) });
   assert.deepEqual(cfg.shortcuts, ["alt+m"]);

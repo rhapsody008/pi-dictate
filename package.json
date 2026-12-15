@@ -23,7 +23,8 @@
   "scripts": {
     "test": "node --experimental-strip-types --test test/*.test.ts",
     "smoke": "node --experimental-strip-types scripts/smoke.ts",
-    "check:ext": "node --experimental-strip-types scripts/ext-check.ts"
+    "check:ext": "node --experimental-strip-types scripts/ext-check.ts",
+    "check:apple": "node --experimental-strip-types scripts/apple-check.ts"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*"

@@ -50,7 +50,7 @@ by `apiKeyEnv`.
 | `apiKeyEnv` | `PI_DICTATE_API_KEY_ENV` | `PI_DICTATE_API_KEY` | name of the env var holding the API key (set to `""` for no auth) |
 | `language` | `PI_DICTATE_LANGUAGE` | `""` | language hint sent as `language`; empty means let the server decide (for the on-device fallback it is the locale; see below) |
 | `vocabulary` | `PI_DICTATE_VOCAB` (comma separated) | `[]` | names to hint through the `prompt` field; dropped if the endpoint rejects it |
-| `shortcut` | `PI_DICTATE_SHORTCUT` (comma separated) | `ctrl+shift+m` | one shortcut, or an array of shortcuts, that starts or stops recording; an empty array disables the shortcut |
+| `shortcut` | `PI_DICTATE_SHORTCUT` (comma separated) | `["ctrl+shift+m", "alt+m"]` | one shortcut, or an array of shortcuts, that starts or stops recording; an empty array disables the shortcut |
 | `retryShortcut` | `PI_DICTATE_RETRY_SHORTCUT` (comma separated) | `ctrl+shift+r` | one shortcut, or an array, that retries the untranscribed spans; an empty array disables it |
 | `fallback` | `PI_DICTATE_FALLBACK` | `apple` on macOS, `none` elsewhere | on-device fallback when the endpoint is down: `apple` (macOS 26+) or `none`; set `"fallback": "none"` to disable |
 | `replacements` | — | `[]` | fixes for misheard words and phrases, applied to every transcribed piece (see below) |
@@ -70,7 +70,7 @@ Environment only:
 
 ## Usage
 
-- `ctrl+shift+m` starts recording, `ctrl+shift+m` again stops it and transcribes.
+- `ctrl+shift+m` (or `alt+m`) starts recording, the same key again stops it and transcribes.
 - `/dictate` does the same (no argument toggles recording). `/dictate` is only recognised at the start of the
   input, so use the shortcut mid-sentence.
 - `/dictate cancel` discards the recording in progress.
@@ -117,8 +117,13 @@ ignore the prompt, which is why `replacements` exists.
 iTerm2 with CSI u enabled. In terminals without it — macOS Terminal.app, for example — the key arrives as a
 plain Enter, so set `shortcut` to something else (or use `/dictate`).
 
-Ghostty note: unless the Ghostty config sets `macos-option-as-alt = true`, `alt+m` types `µ` instead of
-triggering the shortcut. `alt+m` is not the default any more.
+`alt+m` is the second default, for terminals where `ctrl+shift+m` does not work. It needs Option to act as
+Alt/Meta, otherwise macOS types `µ`:
+
+- VS Code: `ctrl+shift+m` is VS Code's own Problems-panel shortcut, so use `alt+m` and set
+  `"terminal.integrated.macOptionIsMeta": true` in the VS Code user settings.
+- Ghostty: `ctrl+shift+m` works as is; for `alt+m` set `macos-option-as-alt = left`.
+- Terminal.app: Settings > Profiles > Keyboard > "Use Option as Meta key".
 
 The retry shortcut (`ctrl+shift+r`) needs the same terminal support.
 

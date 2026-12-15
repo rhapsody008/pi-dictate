@@ -29,7 +29,7 @@ export const DEFAULTS: Config = {
   apiKeyEnv: "PI_DICTATE_API_KEY",
   language: "",
   vocabulary: [],
-  shortcuts: ["ctrl+shift+m"],
+  shortcuts: ["ctrl+shift+m", "alt+m"],
   retryShortcuts: ["ctrl+shift+r"],
   replacements: [],
   pieceMinSec: 50,

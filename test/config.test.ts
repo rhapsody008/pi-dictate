@@ -15,7 +15,7 @@ function withConfig(name: string, body: unknown): string {
 
 test("no config file: default shortcut and no replacements", () => {
   const cfg = loadConfig({ PI_DICTATE_CONFIG: join(dir, "missing.json") });
-  assert.deepEqual(cfg.shortcuts, ["ctrl+shift+m"]);
+  assert.deepEqual(cfg.shortcuts, ["ctrl+shift+m", "alt+m"]);
   assert.deepEqual(cfg.replacements, []);
 });
 

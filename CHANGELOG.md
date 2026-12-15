@@ -7,6 +7,7 @@
 - `retryShortcut` config (`PI_DICTATE_RETRY_SHORTCUT`) for the retry shortcut.
 - `fallback: apple` (default on macOS): on-device Apple speech recognition when the endpoint is down, with a 3 s start probe.
 - `npm run check:apple`: microphone-free check of the on-device recogniser.
+- Default shortcuts are now `ctrl+shift+m` and `alt+m` (`alt+m` for VS Code, where `ctrl+shift+m` opens the Problems panel; needs Option as Meta).
 
 ## [0.2.0] - 2026-12-15
 

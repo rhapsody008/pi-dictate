@@ -1,4 +1,4 @@
-// pi-dictate: push-to-talk dictation for pi. A shortcut (ctrl+shift+m by default) or /dictate starts and
+// pi-dictate: push-to-talk dictation for pi. A shortcut (ctrl+shift+m or alt+m by default) or /dictate starts and
 // stops the microphone; the audio is cut at pauses, sent to an OpenAI-compatible STT endpoint and the
 // transcript is inserted at the cursor in the editor. Nothing is ever sent to the agent: the text only
 // goes into the editor, for the user to edit and submit.
@@ -53,7 +53,7 @@ const errText = (e: unknown): string => (e instanceof Error ? e.message : String
 let fallbackWarned = false;
 
 export default function (pi: ExtensionAPI): void {
-  let shortcuts: string[] = ["ctrl+shift+m"];
+  let shortcuts: string[] = ["ctrl+shift+m", "alt+m"];
   let retryKeys: string[] = ["ctrl+shift+r"];
   try {
     const loaded = loadConfig();

@@ -12,6 +12,7 @@ import { release, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Config, stateDir } from "./config.ts";
+import { removeFillers } from "./fillers.ts";
 import { applyReplacements } from "./replace.ts";
 
 const SWIFT_SOURCE = fileURLToPath(new URL("./apple-stt.swift", import.meta.url));
@@ -136,7 +137,8 @@ export function createAppleTranscriber(cfg: Config): (wav: Buffer, signal?: Abor
       }
       const out = JSON.parse(stdout.trim().split("\n").pop() || "{}");
       if (out.error) throw new Error(String(out.error));
-      return applyReplacements(String(out?.text ?? ""), cfg.replacements ?? []);
+      const text = String(out?.text ?? "");
+      return applyReplacements(cfg.removeFillers ? removeFillers(text) : text, cfg.replacements ?? []);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

@@ -12,13 +12,16 @@ edit and submit yourself.
 - `ffmpeg`: `brew install ffmpeg`.
 - Microphone permission for the terminal app you run pi in (System Settings > Privacy & Security > Microphone),
   then restart the terminal.
-- An OpenAI-compatible STT endpoint (`POST <baseUrl>/audio/transcriptions`) and its API key in an env var.
+- An OpenAI-compatible STT endpoint (`POST <baseUrl>/audio/transcriptions`) and its API key in an env var —
+  or, with no endpoint configured, on-device recognition only (see `Apple-only mode` below).
+- Optional on-device fallback / Apple-only mode: macOS 26+, and the Xcode Command Line Tools for `swiftc`
+  (`xcode-select --install`). The Swift helper is compiled on first use.
 
 ## Install
 
 ```sh
 pi install /path/to/pi-dictate                                  # from a local checkout
-pi install git:github.com/rhapsody008/pi-dictate@v0.3.0         # from GitHub, pinned to a tag
+pi install git:github.com/rhapsody008/pi-dictate@v0.4.0         # from GitHub, pinned to a tag
 pi -e /path/to/pi-dictate/index.ts                              # try it once, without installing
 ```
 
@@ -28,20 +31,22 @@ pi -e /path/to/pi-dictate/index.ts                              # try it once, w
 
 ```json
 {
-  "baseUrl": "https://nai.yolocal.cloud/enterpriseai/v1",
+  "baseUrl": "https://nai.example.com/enterpriseai/v1",
   "model": "cohere-transcribe-2",
   "apiKeyEnv": "NAI_STT_API_KEY",
   "language": "en",
   "vocabulary": ["kubectl", "NKP", "NAI", "Nutanix", "Kommander"],
   "replacements": { "commander": "Kommander", "cubectyl": "kubectl" },
+  "removeFillers": true,
   "shortcut": "ctrl+shift+m",
   "retryShortcut": "ctrl+shift+r",
   "fallback": "apple"
 }
 ```
 
-The values above are an example only — point `baseUrl` at your own endpoint and set the key in the env var named
-by `apiKeyEnv`.
+The values above are an example only: `baseUrl` is a Nutanix Enterprise AI deployment, and any OpenAI-compatible
+endpoint works — point it at your own and set the key in the env var named by `apiKeyEnv`. Leave `baseUrl` and
+`model` out altogether to dictate with on-device recognition only (see `Apple-only mode`).
 
 | key in `pi-dictate.json` | env override | default | what it is |
 | --- | --- | --- | --- |
@@ -54,6 +59,7 @@ by `apiKeyEnv`.
 | `retryShortcut` | `PI_DICTATE_RETRY_SHORTCUT` (comma separated) | `ctrl+shift+r` | one shortcut, or an array, that retries the untranscribed spans; an empty array disables it |
 | `fallback` | `PI_DICTATE_FALLBACK` | `apple` on macOS, `none` elsewhere | on-device fallback when the endpoint is down: `apple` (macOS 26+) or `none`; set `"fallback": "none"` to disable |
 | `replacements` | — | `[]` | fixes for misheard words and phrases, applied to every transcribed piece (see below) |
+| `removeFillers` | `PI_DICTATE_REMOVE_FILLERS` (`0`/`false`/`no`/`off` turns it off) | `true` | cuts standalone filler words (`um`, `uh`, `hmm`, ...) out of every transcript (see below) |
 | `pieceMinSec` | — | `50` | pieces are cut at the first pause after this much audio |
 | `pieceMaxSec` | — | `75` | longest piece; with no pause it is cut at the quietest moment near this length |
 | `timeoutSec` | — | `120` | per-request timeout |
@@ -77,9 +83,10 @@ Environment only:
 - `ctrl+shift+r` retries the untranscribed spans left by a partial failure, filling their markers in the editor
   (see `Failure behaviour and kept recordings`).
 - `/dictate retry` transcribes the newest kept recording, or only the failed spans of a partial failure.
-- `/dictate status` shows the endpoint, model, language, key env var (name and whether it is set — never the
-  value), shortcuts, replacements count, vocabulary size, fallback (and why it is off, if it is), ffmpeg path and
-  how many recordings are kept.
+- `/dictate status` shows the engine (`remote`, or `apple-only` with no endpoint configured), endpoint, model,
+  language, key env var (name and whether it is set — never the value), shortcuts, replacements count,
+  `removeFillers`, vocabulary size, fallback (and why it is off, if it is), ffmpeg path and how many recordings
+  are kept.
 - `/dictate` only works in the interactive terminal; outside it every subcommand refuses with a warning.
 
 While recording, a `● REC m:ss` status and a widget with the text transcribed so far are shown. The transcript
@@ -110,6 +117,15 @@ what you meant:
 
 `vocabulary` is still sent as the `prompt` field, and is dropped when the endpoint rejects it — but some models
 ignore the prompt, which is why `replacements` exists.
+
+### Removing "um" and "uh"
+
+`removeFillers` (on by default, `"removeFillers": false` or `PI_DICTATE_REMOVE_FILLERS=0` to turn it off) cuts
+standalone filler words out of every transcript: `um`, `umm`, `uh`, `uhh`, `uhm`, `hmm`, `hm`, `mm`, `mhm`, `erm`.
+`ah`, `er`, `oh` and `like` are left alone — they are too often real words. The punctuation and spacing around a
+removed filler are tidied up (`Okay, um, testing` becomes `Okay, testing`), and the next word is capitalised when
+the filler started a sentence (`Um, let me see` becomes `Let me see`). Fillers are removed before `replacements`
+are applied.
 
 ### The shortcut on macOS
 
@@ -154,10 +170,20 @@ the editor; otherwise its text is inserted at the cursor and a notification says
 belongs (`m:ss-m:ss`). A submitted `/dictate retry` runs with an empty editor, so the retry shortcut is the way
 to fill a marker in place.
 
+## Apple-only mode
+
+Leave `baseUrl` and `model` empty and keep `"fallback": "apple"` — the default on macOS — and dictation never
+touches the network: every piece goes straight to Apple's on-device recogniser. Nothing else is needed in the
+config file, and `/dictate status` shows `engine=apple-only`. It needs macOS 26 and `swiftc` as described below;
+where it cannot run, starting a recording says why and does nothing. Setting only one of `baseUrl`/`model` is
+still a configuration problem, as is having both empty with `"fallback": "none"` — the error names
+`"fallback": "apple"` as the no-server option.
+
 ## On-device fallback (macOS 26+)
 
 The fallback is `apple` on macOS and `none` elsewhere by default; set `"fallback": "none"` (or
-`PI_DICTATE_FALLBACK=none`) to turn it off.
+`PI_DICTATE_FALLBACK=none`) to turn it off. With no `baseUrl`/`model` configured it is the only engine (see
+`Apple-only mode`).
 
 - It needs macOS 26 and the Xcode command line tools (`xcode-select --install`). The Swift helper
   `src/apple-stt.swift` is compiled with `xcrun swiftc` on first use into `<state dir>/bin`
@@ -176,7 +202,7 @@ The fallback is `apple` on macOS and `none` elsewhere by default; set `"fallback
 
 ## Privacy
 
-Audio goes only to the configured `baseUrl`. The API key is read from the env var named by `apiKeyEnv` and is
+Audio goes only to the configured `baseUrl` (nowhere at all in Apple-only mode). The API key is read from the env var named by `apiKeyEnv` and is
 never logged, shown or written anywhere. Text is only ever put into the editor; `pi.sendUserMessage` and
 `pi.sendMessage` are never called. With the fallback on, failed pieces are recognised on the Mac by a helper
 that reads audio files and never the microphone.
@@ -184,7 +210,7 @@ that reads audio files and never the microphone.
 ## Development
 
 ```sh
-npm test                                            # unit tests (piecewise cutting, STT client, config, replacements, insert)
+npm test                                            # unit tests (piecewise cutting, STT client, config, fillers, replacements, insert)
 npm run smoke                                       # end-to-end, microphone-free, stub endpoint
 npm run smoke -- --live                             # end-to-end against the configured endpoint
 npm run check:ext                                   # the pi extension through a fake pi and a stub STT server

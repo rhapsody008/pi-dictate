@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0] - 2026-12-15
+
+- Filler removal: standalone `um`, `uh`, `hmm` and friends are cut out of every transcript, with the punctuation around them tidied up. New `removeFillers` config (default `true`, `PI_DICTATE_REMOVE_FILLERS`), applied before `replacements` on both the remote and the on-device path.
+- Clearer STT errors: `STT HTTP <status>: <detail or hint>`, with a hint for 401/403 (names the key env var, never the key), 404, 413, 429 and 5xx when the server gives no detail.
+- Apple-only mode: with `baseUrl` and `model` both empty and `"fallback": "apple"`, dictation uses on-device recognition only; `/dictate status` shows `engine=apple-only`.
+- Docs and packaging: `removeFillers` and Apple-only mode documented, requirements line for the on-device fallback, and a neutral example endpoint URL in the README.
+
 ## [0.3.0] - 2026-12-15
 
 - Partial failures: the pieces that were transcribed are inserted with a `[…untranscribed m:ss-m:ss…]` marker where a piece failed, and only the failed spans are kept on disk.

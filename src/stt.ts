@@ -4,6 +4,7 @@
 // (c) Jarno Keskikangas, MIT. See THIRD_PARTY_NOTICES.md.
 
 import type { Config } from "./config.ts";
+import { removeFillers } from "./fillers.ts";
 import { applyReplacements } from "./replace.ts";
 
 /** Prefix of the vocabulary prompt; also what a recogniser may echo back on near-silent audio. */
@@ -56,7 +57,7 @@ export function createTranscriber(
     }
 
     const raw = await res.text();
-    if (!res.ok) throw new Error(`STT HTTP ${res.status}: ${errorText(raw)}`);
+    if (!res.ok) throw new Error(`STT HTTP ${res.status}: ${httpDetail(res.status, raw, cfg.apiKeyEnv)}`);
 
     let body: any = {};
     try {
@@ -67,18 +68,33 @@ export function createTranscriber(
     const text = String(body?.text ?? "").trim();
     // On near-silent audio the recogniser can return its prompt as the transcript; that is no speech.
     if (text.includes(PROMPT_PREFIX)) return "";
-    return applyReplacements(text, cfg.replacements ?? []);
+    return applyReplacements(cfg.removeFillers ? removeFillers(text) : text, cfg.replacements ?? []);
   };
 }
 
-/** error.message / message / detail from an error body, else the raw text, at most 200 chars. */
+/** The server's own detail when it gave one, else a hint by status. Never the key. */
+function httpDetail(status: number, raw: string, apiKeyEnv: string): string {
+  const detail = errorText(raw);
+  if (detail) return detail;
+  if (status === 401 || status === 403)
+    return `unauthorized: check the API key${apiKeyEnv ? ` in ${apiKeyEnv}` : ""}`;
+  if (status === 404) return "not found: check baseUrl and model (or the endpoint is not deployed)";
+  if (status === 413) return "audio piece too large for the server";
+  if (status === 429) return "rate limited";
+  if (status >= 500) return "server error";
+  return "request failed";
+}
+
+/** error.message / message / detail from an error body, else the raw text; empty when the body has neither. */
 function errorText(raw: string): string {
-  let detail: string | undefined;
+  const text = String(raw ?? "").trim();
+  if (!text) return "";
   try {
-    const body: any = JSON.parse(raw);
-    detail = body?.error?.message ?? body?.message ?? body?.detail;
+    const body: any = JSON.parse(text);
+    const detail =
+      body?.error?.message ?? body?.message ?? body?.detail ?? (typeof body?.error === "string" ? body.error : undefined);
+    return String(detail ?? "").trim().slice(0, 200);
   } catch {
-    detail = undefined;
+    return text.slice(0, 200);
   }
-  return String(detail ?? raw ?? "").trim().slice(0, 200);
 }

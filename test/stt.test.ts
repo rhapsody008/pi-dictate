@@ -92,3 +92,36 @@ test("loadConfig: env overrides, trailing slashes, vocabulary split", () => {
   assert.equal(cfg.baseUrl, "http://x/v1");
   assert.deepEqual(cfg.vocabulary, ["a", "b", "c"]);
 });
+
+test("a 404 with an empty body says not found and points at baseUrl and model", async () => {
+  const fetchImpl = (async () => new Response("", { status: 404 })) as unknown as typeof fetch;
+  const tr = createTranscriber(CFG, { fetchImpl, env: { MY_KEY: "secret123" } });
+  await assert.rejects(() => tr(WAV), (e: Error) => {
+    assert.match(e.message, /^STT HTTP 404: not found/);
+    assert.match(e.message, /baseUrl/);
+    assert.ok(!e.message.includes("secret123"));
+    return true;
+  });
+});
+
+test("a 401 with an empty body names the key env var and never the key", async () => {
+  const fetchImpl = (async () => new Response("", { status: 401 })) as unknown as typeof fetch;
+  const tr = createTranscriber(CFG, { fetchImpl, env: { MY_KEY: "secret123" } });
+  await assert.rejects(() => tr(WAV), (e: Error) => {
+    assert.match(e.message, /^STT HTTP 401: unauthorized/);
+    assert.match(e.message, /MY_KEY/);
+    assert.ok(!e.message.includes("secret123"), "the key must not leak into errors");
+    return true;
+  });
+});
+
+test("a 500 with an empty body is a server error; a JSON body keeps its message", async () => {
+  const bare = (async () => new Response("", { status: 500 })) as unknown as typeof fetch;
+  const trBare = createTranscriber(CFG, { fetchImpl: bare, env: { MY_KEY: "secret123" } });
+  await assert.rejects(() => trBare(WAV), /^Error: STT HTTP 500: server error$/);
+
+  const json = (async () =>
+    new Response(JSON.stringify({ error: { message: "model whisper-9 is not loaded" } }), { status: 500 })) as unknown as typeof fetch;
+  const trJson = createTranscriber(CFG, { fetchImpl: json, env: { MY_KEY: "secret123" } });
+  await assert.rejects(() => trJson(WAV), /^Error: STT HTTP 500: model whisper-9 is not loaded$/);
+});

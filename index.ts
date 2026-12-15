@@ -86,8 +86,20 @@ export default function (pi: ExtensionAPI): void {
     ]);
   }
 
-  /** The transcriber for one transcription: the endpoint, or the endpoint with the on-device fallback. */
-  async function makeTranscriber(ctx: ExtensionContext, cfg: Config): Promise<Transcriber> {
+  /**
+   * The transcriber for one transcription: the endpoint, the endpoint with the on-device fallback, or
+   * (no baseUrl configured and apple allowed) on-device only. Undefined when Apple-only cannot run here.
+   */
+  async function makeTranscriber(ctx: ExtensionContext, cfg: Config): Promise<Transcriber | undefined> {
+    if (!cfg.baseUrl) {
+      const unavailable = await appleUnavailable();
+      if (unavailable) {
+        ctx.ui.notify(`pi-dictate: on-device recognition is not available: ${unavailable}`, "error");
+        return undefined;
+      }
+      prewarmApple(cfg);
+      return createAppleTranscriber(cfg);
+    }
     const remote = createTranscriber(cfg, { onWarn: (m) => ctx.ui.notify(m, "warning") });
     if (cfg.fallback !== "apple") return remote;
     const unavailable = await appleUnavailable();
@@ -117,6 +129,7 @@ export default function (pi: ExtensionAPI): void {
       }
       pruneRecordings();
       const transcribe = await makeTranscriber(ctx, cfg);
+      if (!transcribe) return;
       const live = piecewiseLive(transcribe, MIC_RATE, {
         minMs: cfg.pieceMinSec * 1000,
         maxMs: cfg.pieceMaxSec * 1000,
@@ -295,6 +308,7 @@ export default function (pi: ExtensionAPI): void {
     ctx.ui.setStatus(KEY, ctx.ui.theme.fg("dim", "transcribing..."));
     try {
       const transcribe = await makeTranscriber(ctx, cfg);
+      if (!transcribe) return;
       for (const k of kept) {
         const res = await transcribeAll(readRecordingPcm(k.path), MIC_RATE, transcribe, {
           minMs: cfg.pieceMinSec * 1000,
@@ -320,13 +334,15 @@ export default function (pi: ExtensionAPI): void {
     const ff = await findFfmpeg();
     const fallbackOff = cfg.fallback === "apple" ? await appleUnavailable() : undefined;
     ctx.ui.notify(
-      `pi-dictate: baseUrl=${cfg.baseUrl || "(none)"} model=${cfg.model || "(none)"} language=${
+      `pi-dictate: engine=${cfg.baseUrl ? "remote" : "apple-only"} baseUrl=${cfg.baseUrl || "(none)"} model=${
+        cfg.model || "(none)"
+      } language=${
         cfg.language || "(auto)"
       } key=${cfg.apiKeyEnv || "(none)"} (${key}) shortcut=${shortcuts.join(",") || "(none)"} retry=${
         retryKeys.join(",") || "(none)"
       } replacements=${
         cfg.replacements.length
-      } vocab=${cfg.vocabulary.length} fallback=${cfg.fallback}${
+      } removeFillers=${cfg.removeFillers} vocab=${cfg.vocabulary.length} fallback=${cfg.fallback}${
         fallbackOff ? ` (${fallbackOff})` : ""
       } ffmpeg=${ff ?? "missing"} kept=${countRecordings()}`,
       "info",

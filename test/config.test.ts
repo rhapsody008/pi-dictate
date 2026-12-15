@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { loadConfig } from "../src/config.ts";
+import { configProblems, DEFAULTS, loadConfig } from "../src/config.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "pi-dictate-cfg-"));
 
@@ -46,4 +46,38 @@ test("the env shortcut is a comma-separated list", () => {
 test("replacements accept the object form", () => {
   const cfg = loadConfig({ PI_DICTATE_CONFIG: withConfig("rep.json", { replacements: { commander: "Kommander" } }) });
   assert.deepEqual(cfg.replacements, [{ from: "commander", to: "Kommander" }]);
+});
+
+test("removeFillers defaults to true, the file can turn it off, the env wins", () => {
+  const missing = join(dir, "missing.json");
+  assert.equal(loadConfig({ PI_DICTATE_CONFIG: missing }).removeFillers, true);
+  assert.equal(loadConfig({ PI_DICTATE_CONFIG: withConfig("nofill.json", { removeFillers: false }) }).removeFillers, false);
+  for (const off of ["0", "false", "no", "off", "FALSE"]) {
+    assert.equal(loadConfig({ PI_DICTATE_CONFIG: missing, PI_DICTATE_REMOVE_FILLERS: off }).removeFillers, false, off);
+  }
+  // On again over a file that turned it off.
+  assert.equal(
+    loadConfig({ PI_DICTATE_CONFIG: withConfig("nofill2.json", { removeFillers: false }), PI_DICTATE_REMOVE_FILLERS: "1" })
+      .removeFillers,
+    true,
+  );
+  assert.equal(loadConfig({ PI_DICTATE_CONFIG: missing, PI_DICTATE_REMOVE_FILLERS: "yes" }).removeFillers, true);
+});
+
+test("configProblems: no endpoint at all is fine when the fallback is apple, a problem otherwise", () => {
+  const noServer = { ...DEFAULTS, baseUrl: "", model: "" };
+  assert.deepEqual(configProblems({ ...noServer, fallback: "apple" }), []);
+  const none = configProblems({ ...noServer, fallback: "none" });
+  assert.equal(none.length, 1);
+  assert.ok(none[0]!.includes('"fallback": "apple"'), none[0]);
+});
+
+test("configProblems: exactly one of baseUrl and model set is always a problem", () => {
+  const onlyBase = configProblems({ ...DEFAULTS, baseUrl: "http://x/v1", model: "", fallback: "apple" });
+  assert.equal(onlyBase.length, 1);
+  assert.match(onlyBase[0]!, /model is not set/);
+  const onlyModel = configProblems({ ...DEFAULTS, baseUrl: "", model: "m", fallback: "apple" });
+  assert.equal(onlyModel.length, 1);
+  assert.match(onlyModel[0]!, /baseUrl is not set/);
+  assert.deepEqual(configProblems({ ...DEFAULTS, baseUrl: "http://x/v1", model: "m" }), []);
 });

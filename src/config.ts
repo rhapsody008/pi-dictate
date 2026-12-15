@@ -15,6 +15,8 @@ export interface Config {
   shortcuts: string[];
   retryShortcuts: string[];
   replacements: Replacement[];
+  /** Cut standalone filler words ("um", "uh", "hmm", ...) out of every transcript. */
+  removeFillers: boolean;
   pieceMinSec: number;
   pieceMaxSec: number;
   timeoutSec: number;
@@ -32,6 +34,7 @@ export const DEFAULTS: Config = {
   shortcuts: ["ctrl+shift+m", "alt+m"],
   retryShortcuts: ["ctrl+shift+r"],
   replacements: [],
+  removeFillers: true,
   pieceMinSec: 50,
   pieceMaxSec: 75,
   timeoutSec: 120,
@@ -98,6 +101,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, platform = proc
         cfg.shortcuts = cleanKeys(parsed.shortcut);
       }
       if (parsed.replacements !== undefined) cfg.replacements = normalizeReplacements(parsed.replacements);
+      if (typeof parsed.removeFillers === "boolean") cfg.removeFillers = parsed.removeFillers;
       // Like `shortcut`: a string is one key, an array is several.
       if (typeof parsed.retryShortcut === "string") {
         if (parsed.retryShortcut.trim()) cfg.retryShortcuts = cleanKeys([parsed.retryShortcut]);
@@ -132,6 +136,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, platform = proc
 
   if (env.PI_DICTATE_FALLBACK !== undefined) cfg.fallback = cleanFallback(env.PI_DICTATE_FALLBACK);
 
+  // "0"/"false"/"no"/"off" turns filler removal off; anything else non-empty turns it on; empty keeps the file's value.
+  if (env.PI_DICTATE_REMOVE_FILLERS !== undefined) {
+    const v = env.PI_DICTATE_REMOVE_FILLERS.trim().toLowerCase();
+    if (v) cfg.removeFillers = !["0", "false", "no", "off"].includes(v);
+  }
+
   cfg.baseUrl = cfg.baseUrl.replace(/\/+$/, "");
   return cfg;
 }
@@ -139,7 +149,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, platform = proc
 /** What still has to be filled in before dictation can work. */
 export function configProblems(cfg: Config): string[] {
   const problems: string[] = [];
-  if (!cfg.baseUrl) problems.push("baseUrl is not set (set PI_DICTATE_BASE_URL or add it to the config file)");
-  if (!cfg.model) problems.push("model is not set (set PI_DICTATE_MODEL or add it to the config file)");
+  const noBase = !cfg.baseUrl;
+  const noModel = !cfg.model;
+  // No endpoint at all and the on-device recogniser allowed: Apple-only dictation, nothing to fill in.
+  if (noBase && noModel) {
+    if (cfg.fallback === "apple") return problems;
+    problems.push(
+      'baseUrl and model are not set (set PI_DICTATE_BASE_URL and PI_DICTATE_MODEL, or add "fallback": "apple" to the config file to use on-device recognition only)',
+    );
+    return problems;
+  }
+  if (noBase) problems.push("baseUrl is not set (set PI_DICTATE_BASE_URL or add it to the config file)");
+  if (noModel) problems.push("model is not set (set PI_DICTATE_MODEL or add it to the config file)");
   return problems;
 }

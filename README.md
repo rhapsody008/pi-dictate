@@ -35,10 +35,23 @@ pi -e /path/to/pi-dictate/index.ts                              # try it once, w
   "model": "cohere-transcribe-2",
   "apiKeyEnv": "NAI_STT_API_KEY",
   "language": "en",
-  "vocabulary": ["kubectl", "NKP", "NAI", "Nutanix", "Kommander"],
-  "replacements": { "commander": "Kommander", "cubectyl": "kubectl" },
+  "vocabulary": ["kubectl", "NKP", "NAI", "Nutanix", "Kommander", "kube-vip", "MetalLB", "Prism Central", "pi-dictate"],
+  "replacements": {
+    "commander": "Kommander",
+    "cubectyl": "kubectl",
+    "cube ctl": "kubectl",
+    "cube cuttle": "kubectl",
+    "q bechtel": "kubectl",
+    "cube bechtel": "kubectl",
+    "copy vip": "kube-vip",
+    "kube vip": "kube-vip",
+    "meta lb": "MetalLB",
+    "metal lb": "MetalLB",
+    "pydictate": "pi-dictate",
+    "py dictate": "pi-dictate"
+  },
   "removeFillers": true,
-  "shortcut": "ctrl+shift+m",
+  "shortcut": ["ctrl+shift+m", "alt+m"],
   "retryShortcut": "ctrl+shift+r",
   "fallback": "apple"
 }
@@ -104,10 +117,17 @@ what you meant:
     "commander": "Kommander",
     "cubectyl": "kubectl",
     "cube ctl": "kubectl",
-    "cube cuttle": "kubectl"
+    "cube cuttle": "kubectl",
+    "q bechtel": "kubectl",
+    "cube bechtel": "kubectl",
+    "copy vip": "kube-vip",
+    "meta lb": "MetalLB"
   }
 }
 ```
+
+These come from real use: Cohere Transcribe on NAI heard `cubectyl`, `copy vip` and `meta lb`; Apple's
+on-device recogniser heard `Q Bechtel` / `cube Bechtel` for kubectl. Add your own as you spot them.
 
 - Matching is case-insensitive, on whole words or whole phrases only (`commander` does not touch `commanders`).
 - Punctuation around the match is kept.

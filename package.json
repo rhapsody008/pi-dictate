@@ -1,0 +1,31 @@
+{
+  "name": "pi-dictate",
+  "version": "0.1.0",
+  "description": "Push-to-talk dictation for pi: record, cut at pauses, transcribe through any OpenAI-compatible STT endpoint, insert into the editor.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Zhou Yi",
+  "keywords": ["pi-package", "pi-extension", "dictation", "speech-to-text", "voice"],
+  "engines": {
+    "node": ">=22.6"
+  },
+  "files": [
+    "index.ts",
+    "src",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "pi": {
+    "extensions": ["./index.ts"]
+  },
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "smoke": "node --experimental-strip-types scripts/smoke.ts",
+    "check:ext": "node --experimental-strip-types scripts/ext-check.ts"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  }
+}

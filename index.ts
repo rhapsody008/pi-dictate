@@ -10,11 +10,21 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { configPath, configProblems, loadConfig } from "./src/config.ts";
 import { insertDictation } from "./src/insert.ts";
 import { findFfmpeg, MIC_RATE, type Mic, micDevice, SILENT_PEAK, silenceAdvice, startMic } from "./src/mic.ts";
-import { peakOf, piecewiseLive, type PiecewiseLive, transcribeAll } from "./src/piecewise.ts";
+import {
+  clock,
+  gapMarker,
+  peakOf,
+  piecewiseLive,
+  type PiecewiseLive,
+  type PiecewiseResult,
+  transcribeAll,
+} from "./src/piecewise.ts";
 import { createTranscriber } from "./src/stt.ts";
 import {
   countRecordings,
-  latestRecording,
+  type Kept,
+  latestRecordings,
+  parseKept,
   pruneRecordings,
   readRecordingPcm,
   removeRecording,
@@ -39,8 +49,11 @@ const errText = (e: unknown): string => (e instanceof Error ? e.message : String
 
 export default function (pi: ExtensionAPI): void {
   let shortcuts: string[] = ["ctrl+shift+m"];
+  let retryKeys: string[] = ["ctrl+shift+r"];
   try {
-    shortcuts = loadConfig().shortcuts;
+    const loaded = loadConfig();
+    shortcuts = loaded.shortcuts;
+    retryKeys = loaded.retryShortcuts;
   } catch {
     // a broken config must not stop the extension from loading; /dictate and start report it
   }
@@ -90,6 +103,10 @@ export default function (pi: ExtensionAPI): void {
         finals.push(segment);
         render(ctx);
       };
+      live.onGap = (gap) => {
+        finals.push(gapMarker(gap.startMs, gap.endMs));
+        render(ctx);
+      };
       r.mic = await startMic(
         (pcm) => {
           chunks.push(pcm);
@@ -136,31 +153,74 @@ export default function (pi: ExtensionAPI): void {
         return;
       }
       // Keep the audio before waiting on the network: a failed transcription can be retried.
-      const path = saveRecording(pcm, MIC_RATE);
+      const kept = parseKept(saveRecording(pcm, MIC_RATE));
       ctx.ui.setStatus(KEY, ctx.ui.theme.fg("dim", "transcribing..."));
-      let text: string;
+      let res: PiecewiseResult;
       try {
-        text = (await r.live.end()).text.trim();
+        res = await r.live.end();
       } catch (e) {
         ctx.ui.notify(
-          `pi-dictate: transcription failed (${errText(e)}). Recording kept at ${path}. Run /dictate retry`,
+          `pi-dictate: transcription failed (${errText(e)}). Recording kept at ${kept.path}. Run /dictate retry`,
           "error",
         );
         return;
       }
-      if (text) {
-        insertDictation(ctx.ui, text);
-        removeRecording(path);
-      } else {
-        removeRecording(path);
-        ctx.ui.notify("pi-dictate: No speech recognised", "warning");
-      }
+      settle(ctx, kept, res);
+      if (!res.gaps.length && !res.text) ctx.ui.notify("pi-dictate: No speech recognised", "warning");
     } catch (e) {
       ctx.ui.notify("pi-dictate: " + errText(e), "error");
     } finally {
       busy = false;
       clearUi(ctx);
     }
+  }
+
+  /** Puts a span's text back where its marker stands in the editor, else inserts it at the cursor. */
+  function place(ctx: ExtensionContext, kept: Kept, text: string): void {
+    if (kept.startMs !== undefined && kept.endMs !== undefined) {
+      const marker = gapMarker(kept.startMs, kept.endMs);
+      const editor = ctx.ui.getEditorText();
+      const at = editor.indexOf(marker);
+      if (at >= 0 && !/\[paste #/.test(editor)) {
+        ctx.ui.setEditorText(editor.slice(0, at) + text + editor.slice(at + marker.length));
+        return;
+      }
+      insertDictation(ctx.ui, text);
+      ctx.ui.notify(
+        `pi-dictate: inserted at the cursor: it belongs at ${clock(kept.startMs)}-${clock(kept.endMs)} of the dictation`,
+        "info",
+      );
+      return;
+    }
+    insertDictation(ctx.ui, text);
+  }
+
+  /**
+   * Ends one transcription: all text in, the failed spans kept (their markers already in the editor),
+   * or the recording kept as it is when nothing at all came back.
+   */
+  function settle(ctx: ExtensionContext, kept: Kept, res: PiecewiseResult): void {
+    if (!res.gaps.length) {
+      if (res.text) place(ctx, kept, res.text);
+      removeRecording(kept.path);
+      return;
+    }
+    if (res.transcribed === 0) {
+      ctx.ui.notify(
+        `pi-dictate: transcription failed (${res.gaps[0]!.error}). Recording kept at ${kept.path}. Run /dictate retry`,
+        "error",
+      );
+      return;
+    }
+    for (const gap of res.gaps)
+      saveRecording(gap.pcm, MIC_RATE, { stamp: kept.stamp, startMs: gap.startMs, endMs: gap.endMs });
+    removeRecording(kept.path);
+    place(ctx, kept, res.text);
+    const ranges = res.gaps.map((g) => `${clock(g.startMs)}-${clock(g.endMs)}`).join(", ");
+    ctx.ui.notify(
+      `pi-dictate: ${res.gaps.length} piece(s) not transcribed (${ranges}). Run /dictate retry to fill them`,
+      "warning",
+    );
   }
 
   async function toggle(ctx: ExtensionContext): Promise<void> {
@@ -195,8 +255,8 @@ export default function (pi: ExtensionAPI): void {
       ctx.ui.notify("pi-dictate: busy, try again in a moment", "info");
       return;
     }
-    const path = latestRecording();
-    if (!path) {
+    const kept = latestRecordings();
+    if (!kept.length) {
       ctx.ui.notify("pi-dictate: no kept recording to retry", "info");
       return;
     }
@@ -210,21 +270,17 @@ export default function (pi: ExtensionAPI): void {
     ctx.ui.setStatus(KEY, ctx.ui.theme.fg("dim", "transcribing..."));
     try {
       const transcribe = createTranscriber(cfg, { onWarn: (m) => ctx.ui.notify(m, "warning") });
-      const text = (
-        await transcribeAll(readRecordingPcm(path), MIC_RATE, transcribe, {
+      for (const k of kept) {
+        const res = await transcribeAll(readRecordingPcm(k.path), MIC_RATE, transcribe, {
           minMs: cfg.pieceMinSec * 1000,
           maxMs: cfg.pieceMaxSec * 1000,
-        })
-      ).trim();
-      if (text) {
-        insertDictation(ctx.ui, text);
-        removeRecording(path);
-      } else {
-        ctx.ui.notify("pi-dictate: No speech recognised", "warning");
+          offsetMs: k.startMs ?? 0,
+        });
+        settle(ctx, k, res);
       }
     } catch (e) {
       ctx.ui.notify(
-        `pi-dictate: transcription failed (${errText(e)}). Recording kept at ${path}. Run /dictate retry`,
+        `pi-dictate: transcription failed (${errText(e)}). Recording kept at ${kept[0]!.path}. Run /dictate retry`,
         "error",
       );
     } finally {
@@ -240,7 +296,9 @@ export default function (pi: ExtensionAPI): void {
     ctx.ui.notify(
       `pi-dictate: baseUrl=${cfg.baseUrl || "(none)"} model=${cfg.model || "(none)"} language=${
         cfg.language || "(auto)"
-      } key=${cfg.apiKeyEnv || "(none)"} (${key}) shortcut=${shortcuts.join(",") || "(none)"} replacements=${
+      } key=${cfg.apiKeyEnv || "(none)"} (${key}) shortcut=${shortcuts.join(",") || "(none)"} retry=${
+        retryKeys.join(",") || "(none)"
+      } replacements=${
         cfg.replacements.length
       } vocab=${cfg.vocabulary.length} ffmpeg=${ff ?? "missing"} kept=${countRecordings()}`,
       "info",
@@ -251,6 +309,19 @@ export default function (pi: ExtensionAPI): void {
     pi.registerShortcut(s as any, {
       description: "Dictation: start or stop recording",
       handler: (ctx) => toggle(ctx),
+    });
+  }
+
+  for (const s of retryKeys) {
+    pi.registerShortcut(s as any, {
+      description: "Dictation: retry the untranscribed pieces",
+      handler: (ctx) => {
+        if (ctx.mode !== "tui") {
+          ctx.ui.notify("pi-dictate needs the interactive terminal", "warning");
+          return;
+        }
+        return retry(ctx);
+      },
     });
   }
 

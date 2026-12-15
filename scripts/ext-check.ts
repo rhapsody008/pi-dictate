@@ -31,11 +31,16 @@ async function main(): Promise<void> {
   let fail = false;
   let n = 0;
   let hits = 0;
+  /** Pieces the stub answers 500 to, numbered by first-seen request body size (a retry has the same size). */
+  const failPieces = new Set<number>();
+  let sizeNumbers = new Map<number, number>();
   const server = createServer((req, res) => {
-    req.resume();
+    let bodyBytes = 0;
+    req.on("data", (chunk: Buffer) => (bodyBytes += chunk.length));
     req.on("end", () => {
       hits++;
-      if (fail) {
+      if (!sizeNumbers.has(bodyBytes)) sizeNumbers.set(bodyBytes, sizeNumbers.size + 1);
+      if (fail || failPieces.has(sizeNumbers.get(bodyBytes)!)) {
         res.writeHead(500, { "content-type": "application/json" });
         res.end(JSON.stringify({ error: { message: "boom" } }));
       } else {
@@ -154,6 +159,40 @@ async function main(): Promise<void> {
   assert.ok(editor.length > editorBefore.length, `the editor grew on retry: ${JSON.stringify(editor)}`);
   assert.ok(editor.endsWith(" after"), `the retried transcript still sits before ' after': ${JSON.stringify(editor)}`);
   assert.equal((await wavsIn(dir)).length, 0, "no .wav is left after retry");
+
+  // (g2) partial failure: piece 2 fails twice, so the text around it lands with a marker and only the
+  // failed span is kept; the retry shortcut puts its text where the marker stood and drops the file.
+  editor = "before after";
+  cursor = 7;
+  sizeNumbers = new Map();
+  failPieces.add(2);
+  writeConfig({ pieceMinSec: 2, pieceMaxSec: 6 });
+  await toggle();
+  let partialMs = 0;
+  while (editor === "before after" && partialMs < 40_000) {
+    await sleep(250);
+    partialMs += 250;
+  }
+  await sleep(500);
+  assert.match(
+    editor,
+    /^before hello Kommander \d+ \[…untranscribed \d+:\d\d-\d+:\d\d…\] hello Kommander \d+ after$/,
+    `the editor holds the text around a gap marker: ${JSON.stringify(editor)}`,
+  );
+  const spans = await wavsIn(dir);
+  assert.equal(spans.length, 1, `exactly one span .wav is kept: ${JSON.stringify(spans)}`);
+  assert.match(spans[0]!, /_\d{7}-\d{7}\.wav$/, `the kept file is named for its span: ${spans[0]}`);
+  assert.ok(
+    notes.some((nt) => nt.t === "warning" && nt.m.includes("/dictate retry")),
+    "a warning note names /dictate retry",
+  );
+  failPieces.clear();
+  await shortcuts.get("ctrl+shift+r").handler(ctx);
+  assert.ok(!editor.includes("untranscribed"), `the marker is gone after the retry: ${JSON.stringify(editor)}`);
+  assert.equal((editor.match(/hello Kommander/g) ?? []).length, 3, `three pieces of text: ${JSON.stringify(editor)}`);
+  assert.ok(editor.endsWith(" after"), `the retry still ends before ' after': ${JSON.stringify(editor)}`);
+  assert.equal((await wavsIn(dir)).length, 0, "no .wav is left after the retry");
+  writeConfig();
 
   // (h) cancel: a recording in progress is discarded, nothing is sent and no .wav is kept.
   await toggle();

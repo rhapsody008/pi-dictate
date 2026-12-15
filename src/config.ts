@@ -13,6 +13,7 @@ export interface Config {
   language: string;
   vocabulary: string[];
   shortcuts: string[];
+  retryShortcuts: string[];
   replacements: Replacement[];
   pieceMinSec: number;
   pieceMaxSec: number;
@@ -27,6 +28,7 @@ export const DEFAULTS: Config = {
   language: "",
   vocabulary: [],
   shortcuts: ["ctrl+shift+m"],
+  retryShortcuts: ["ctrl+shift+r"],
   replacements: [],
   pieceMinSec: 50,
   pieceMaxSec: 75,
@@ -58,6 +60,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     ...DEFAULTS,
     vocabulary: [...DEFAULTS.vocabulary],
     shortcuts: [...DEFAULTS.shortcuts],
+    retryShortcuts: [...DEFAULTS.retryShortcuts],
     replacements: [...DEFAULTS.replacements],
   };
 
@@ -87,6 +90,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
         cfg.shortcuts = cleanKeys(parsed.shortcut);
       }
       if (parsed.replacements !== undefined) cfg.replacements = normalizeReplacements(parsed.replacements);
+      // Like `shortcut`: a string is one key, an array is several.
+      if (typeof parsed.retryShortcut === "string") {
+        if (parsed.retryShortcut.trim()) cfg.retryShortcuts = cleanKeys([parsed.retryShortcut]);
+      } else if (Array.isArray(parsed.retryShortcut)) {
+        cfg.retryShortcuts = cleanKeys(parsed.retryShortcut);
+      }
       if (typeof parsed.pieceMinSec === "number") cfg.pieceMinSec = parsed.pieceMinSec;
       if (typeof parsed.pieceMaxSec === "number") cfg.pieceMaxSec = parsed.pieceMaxSec;
       if (typeof parsed.timeoutSec === "number") cfg.timeoutSec = parsed.timeoutSec;
@@ -106,6 +115,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (env.PI_DICTATE_SHORTCUT !== undefined) {
     const keys = cleanKeys(env.PI_DICTATE_SHORTCUT.split(","));
     if (keys.length) cfg.shortcuts = keys;
+  }
+  if (env.PI_DICTATE_RETRY_SHORTCUT !== undefined) {
+    const keys = cleanKeys(env.PI_DICTATE_RETRY_SHORTCUT.split(","));
+    if (keys.length) cfg.retryShortcuts = keys;
   }
 
   cfg.baseUrl = cfg.baseUrl.replace(/\/+$/, "");

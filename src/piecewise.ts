@@ -34,6 +34,34 @@ export function pcmToWav(pcm: Buffer, rate: number): Buffer {
   return Buffer.concat([h, pcm]);
 }
 
+/** A piece that failed twice: its audio and where it sat in the recording. */
+export interface Gap {
+  startMs: number;
+  endMs: number;
+  pcm: Buffer;
+  error: string;
+}
+
+/** What a whole dictation resolved to: the text (gap markers included), the gaps and how many pieces gave text. */
+export interface PiecewiseResult {
+  text: string;
+  gaps: Gap[];
+  transcribed: number;
+}
+
+/** `m:ss`. */
+export function clock(ms: number): string {
+  const secs = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
+}
+
+/** The marker left in the transcript for a gap: `[…untranscribed 0:52-1:47…]` (start floored, end ceiled). */
+export function gapMarker(startMs: number, endMs: number): string {
+  const from = clock(Math.floor(startMs / 1000) * 1000);
+  const to = clock(Math.ceil(endMs / 1000) * 1000);
+  return `[…untranscribed ${from}-${to}…]`;
+}
+
 /** Peak level of an s16le chunk, 0..1. */
 export function peakOf(pcm: Buffer): number {
   let peak = 0;
@@ -47,13 +75,15 @@ export function peakOf(pcm: Buffer): number {
 export interface PiecewiseLive {
   /** Feed s16le mono PCM at the rate given to piecewiseLive. */
   write(pcm: Buffer): void;
-  /** Ends input; resolves with the full text, or rejects when a piece failed twice. */
-  end(): Promise<{ text: string }>;
+  /** Ends input; resolves with the text and the gaps, or rejects when the recording was cancelled. */
+  end(): Promise<PiecewiseResult>;
   cancel(): void;
   /** Everything transcribed so far. */
   onPartial: (text: string) => void;
   /** A piece's settled text, in order. */
   onFinal?: (segment: string) => void;
+  /** A piece that failed twice, in order. */
+  onGap?: (gap: Gap) => void;
 }
 
 /**
@@ -61,7 +91,7 @@ export interface PiecewiseLive {
  * pieces at pauses (minMs..maxMs), each transcribed as soon as it ends (concurrently, delivered in
  * order). Each piece's text is a final (onFinal) and everything so far a partial; `end()` transcribes
  * the rest and resolves with all of it. A piece that fails is tried once more after retryDelayMs; if
- * it fails again, `end()` rejects (the pieces before it were already delivered).
+ * it fails again it becomes a gap (onGap): the text around it is kept and a marker stands in its place.
  *
  * Input is re-framed into fixed 100 ms frames, so where the pieces are cut does not depend on how the
  * caller chunks its writes.
@@ -69,11 +99,12 @@ export interface PiecewiseLive {
 export function piecewiseLive(
   transcribe: (wav: Buffer, signal: AbortSignal) => Promise<string>,
   rate: number,
-  opts: { minMs?: number; maxMs?: number; retryDelayMs?: number } = {},
+  opts: { minMs?: number; maxMs?: number; retryDelayMs?: number; offsetMs?: number } = {},
 ): PiecewiseLive {
   const minMs = opts.minMs ?? PIECE_MIN_MS;
   const maxMs = opts.maxMs ?? PIECE_MAX_MS;
   const retryDelayMs = opts.retryDelayMs ?? 1000;
+  const offsetMs = opts.offsetMs ?? 0;
   const perMs = (rate * 2) / 1000;
   const frameBytes = (rate * 2) / 10;
   const ctrl = new AbortController();
@@ -84,7 +115,10 @@ export function piecewiseLive(
   let ended = false;
   let chain: Promise<void> = Promise.resolve();
   const finals: string[] = [];
-  let failure: unknown;
+  /** In piece order: the text of each piece that was transcribed, the gap of each that failed. */
+  const parts: ({ text: string } | { gap: Gap })[] = [];
+  /** Bytes consumed by every piece so far (silent ones too), so each piece knows its place. */
+  let cutBytes = 0;
 
   const attempt = async (wav: Buffer): Promise<string> => {
     try {
@@ -100,20 +134,28 @@ export function piecewiseLive(
   const cut = (n: number) => {
     const piece = chunks.slice(0, n);
     chunks = chunks.slice(n);
+    const startMs = Math.round(offsetMs + cutBytes / perMs);
+    cutBytes += piece.reduce((s, c) => s + c.pcm.length, 0);
+    const endMs = Math.round(offsetMs + cutBytes / perMs);
     bytes = chunks.reduce((s, c) => s + c.pcm.length, 0);
     quiet = 0;
     if (!piece.some((c) => c.level >= QUIET_PIECE)) return;
-    const job = attempt(pcmToWav(Buffer.concat(piece.map((c) => c.pcm)), rate));
+    const pcm = Buffer.concat(piece.map((c) => c.pcm));
+    const job = attempt(pcmToWav(pcm, rate));
     job.catch(() => {});
     chain = chain.then(async () => {
       try {
         const text = (await job).replace(/\s+/g, " ").trim();
         if (!text || ctrl.signal.aborted) return;
+        parts.push({ text });
         finals.push(text);
         live.onFinal?.(text);
         live.onPartial(finals.join(" "));
       } catch (e) {
-        failure ??= e;
+        if (ctrl.signal.aborted) return;
+        const gap: Gap = { startMs, endMs, pcm, error: e instanceof Error ? e.message : String(e) };
+        parts.push({ gap });
+        live.onGap?.(gap);
       }
     });
   };
@@ -156,8 +198,29 @@ export function piecewiseLive(
       }
       await chain;
       if (ctrl.signal.aborted) throw new Error("cancelled");
-      if (failure) throw failure instanceof Error ? failure : new Error(String(failure));
-      return { text: finals.join(" ") };
+      // Neighbouring gaps are one gap: a piece cut in two that both failed reads as a single marker.
+      const merged: ({ text: string } | { gap: Gap })[] = [];
+      for (const p of parts) {
+        const prev = merged[merged.length - 1];
+        if ("gap" in p && prev && "gap" in prev && prev.gap.endMs === p.gap.startMs) {
+          merged[merged.length - 1] = {
+            gap: { ...prev.gap, endMs: p.gap.endMs, pcm: Buffer.concat([prev.gap.pcm, p.gap.pcm]) },
+          };
+        } else merged.push(p);
+      }
+      const gaps: Gap[] = [];
+      let transcribed = 0;
+      const text = merged
+        .map((p) => {
+          if ("text" in p) {
+            transcribed++;
+            return p.text;
+          }
+          gaps.push(p.gap);
+          return gapMarker(p.gap.startMs, p.gap.endMs);
+        })
+        .join(" ");
+      return { text, gaps, transcribed };
     },
     cancel() {
       ctrl.abort();
@@ -166,15 +229,15 @@ export function piecewiseLive(
   return live;
 }
 
-/** Transcribes a whole recording in pieces; resolves with the full text. */
+/** Transcribes a whole recording in pieces; resolves with the text and the gaps. */
 export async function transcribeAll(
   pcm: Buffer,
   rate: number,
   transcribe: (wav: Buffer, signal: AbortSignal) => Promise<string>,
-  opts: { minMs?: number; maxMs?: number; retryDelayMs?: number } = {},
-): Promise<string> {
+  opts: { minMs?: number; maxMs?: number; retryDelayMs?: number; offsetMs?: number } = {},
+): Promise<PiecewiseResult> {
   const live = piecewiseLive(transcribe, rate, opts);
   const sliceBytes = (rate * 2) / 10;
   for (let at = 0; at < pcm.length; at += sliceBytes) live.write(pcm.subarray(at, at + sliceBytes));
-  return (await live.end()).text;
+  return await live.end();
 }

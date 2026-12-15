@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { piecewiseLive, transcribeAll } from "../src/piecewise.ts";
+import { gapMarker, piecewiseLive, transcribeAll } from "../src/piecewise.ts";
 
 const RATE = 16000;
 const OPTS = { minMs: 1000, maxMs: 3000, retryDelayMs: 10 };
@@ -72,7 +72,7 @@ test("no pause: 7000 ms of tone gives at least 3 pieces, none longer than maxMs"
 
 test("a piece that fails once is retried and the full text is delivered", async () => {
   let n = 0;
-  const text = await transcribeAll(
+  const { text } = await transcribeAll(
     INPUT,
     RATE,
     async () => {
@@ -89,23 +89,45 @@ test("a piece that fails once is retried and the full text is delivered", async 
   for (const part of parts) assert.match(part, /^p\d+$/);
 });
 
-test("a piece that always fails makes end() reject", async () => {
-  await assert.rejects(
-    transcribeAll(
-      INPUT,
-      RATE,
-      async () => {
-        throw new Error("always broken");
-      },
-      OPTS,
-    ),
-    /always broken/,
+test("pieces that always fail become one gap instead of failing the dictation", async () => {
+  const res = await transcribeAll(
+    INPUT,
+    RATE,
+    async () => {
+      throw new Error("always broken");
+    },
+    OPTS,
   );
+  assert.equal(res.transcribed, 0);
+  assert.equal(res.gaps.length, 1, "the neighbouring failed pieces merge into one gap");
+  assert.equal(res.gaps[0]!.error, "always broken");
+  assert.equal(res.text, gapMarker(res.gaps[0]!.startMs, res.gaps[0]!.endMs));
+  assert.equal(res.text.match(/\[…untranscribed /g)?.length, 1, `one marker: ${res.text}`);
+});
+
+test("only the middle piece failing: the text around it is kept and the gap carries its PCM", async () => {
+  const lengths: number[] = [];
+  const res = await transcribeAll(
+    INPUT,
+    RATE,
+    async (wav) => {
+      const len = wav.length;
+      if (!lengths.includes(len)) lengths.push(len);
+      if (len === lengths[1]) throw new Error("piece 2 is broken");
+      return `p${lengths.indexOf(len) + 1}`;
+    },
+    OPTS,
+  );
+  assert.equal(res.transcribed, 2);
+  assert.equal(res.gaps.length, 1);
+  const gap = res.gaps[0]!;
+  assert.equal(res.text, `p1 ${gapMarker(gap.startMs, gap.endMs)} p3`);
+  assert.equal(gap.pcm.length, (gap.endMs - gap.startMs) * 32, "the gap keeps exactly its own audio");
 });
 
 test("silence is not sent", async () => {
   let calls = 0;
-  const text = await transcribeAll(
+  const res = await transcribeAll(
     silence(3000),
     RATE,
     async () => {
@@ -115,5 +137,6 @@ test("silence is not sent", async () => {
     OPTS,
   );
   assert.equal(calls, 0);
-  assert.equal(text, "");
+  assert.equal(res.text, "");
+  assert.equal(res.gaps.length, 0);
 });

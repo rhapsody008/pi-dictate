@@ -69,6 +69,7 @@ if (mode === "live") {
 }
 
 if (pieces < 2) fail(`expected at least 2 pieces, got ${pieces}`);
+if (result.gaps.length > 0) fail(`pieces failed twice and left a gap: ${result.text}`);
 if (!result.text.trim()) fail("the transcript is empty");
 if (mode === "live" && !/(test|dictat|fox|cluster)/i.test(result.text))
   fail(`the transcript matches none of the sample's words: ${result.text}`);

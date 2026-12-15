@@ -21,7 +21,7 @@ edit and submit yourself.
 
 ```sh
 pi install /path/to/pi-dictate                                  # from a local checkout
-pi install git:github.com/rhapsody008/pi-dictate@v0.4.0         # from GitHub, pinned to a tag
+pi install git:github.com/rhapsody008/pi-dictate@v0.4.1         # from GitHub, pinned to a tag
 pi -e /path/to/pi-dictate/index.ts                              # try it once, without installing
 ```
 

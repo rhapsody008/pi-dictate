@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.4.1] - 2026-12-15
+
+- README: the config example now lists the vocabulary, replacements and shortcuts tested in daily use (kube-vip, MetalLB, Prism Central, Apple's kubectl mishearings, `alt+m`).
+
 ## [0.4.0] - 2026-12-15
 
 - Filler removal: standalone `um`, `uh`, `hmm` and friends are cut out of every transcript, with the punctuation around them tidied up. New `removeFillers` config (default `true`, `PI_DICTATE_REMOVE_FILLERS`), applied before `replacements` on both the remote and the on-device path.

@@ -246,3 +246,7 @@ use your own.
 Parts of `src/piecewise.ts`, `src/stt.ts`, `src/mic.ts`, `src/apple.ts` and `src/apple-stt.swift` are adapted from
 [pi-speech](https://github.com/jkeskikangas/pi-mobile/tree/main/packages/pi-speech) by Jarno Keskikangas (MIT).
 See `THIRD_PARTY_NOTICES.md`.
+
+## Status
+
+Runs on ZY's Mac; reinstall after the Mac-main cutover.
